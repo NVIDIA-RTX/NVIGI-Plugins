@@ -1,5 +1,8 @@
 # Release Notes
 
+## 1.6.1 Release
+- This release is a single-fix hotfix release to address a regression in 1.6.0's core that caused it not to load plugins compiled against older SDK versions.  We recommend all users of 1.6.0 immediately upgrade to 1.6.1 even if this is not currently an issue for their application, as it may become one in future if they choose to add more plugin support.
+
 ## 1.6.0 Release
 - As of 1.6.0, the 3D Sample has been modified to use one GPU inference API per launch, which better matches what apps use and has fewer cross-API stability issues.  The sample now supports a command-line argument to select which GPU inference backend to use (CUDA or the current rendering API, D3D12/Vulkan) for the GGML-based plugins.  The sample will default to the 3D APIs if no argument is provided.
 - The 1.6.0 release removes the TensorRT based ASqFlow plugin as it was not found to be used by developers.
