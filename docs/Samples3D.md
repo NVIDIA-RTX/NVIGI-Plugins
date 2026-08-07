@@ -1,13 +1,16 @@
 # The 3D Sample
 
-> **NOTE:**
-> With the 1.6.0 release, the NVIGI 3D Sample has been updated to focus on the more real-world case of showing only plugins for CPU, cloud and one given GPU inference API, rather than showing all plugins for a given model.  This is because in real-world applications, users will likely want to show only the plugins that are relevant to the inference API they are using for a given feature.  By default, this will be the D3D12 or VK backends, depending upon which rendering API is selected at launch.  To use CUDA-based plugins for GPU inference, use the `-cuda` command-line argument at launch, which will show only CUDA-based plugins for each model.
-
-> With the 1.5.0 release, the NVIGI 3D Sample has been updated to be based upon the new "Modern C++" (CXX) NVIGI wrappers; it also handles speech recognition asynchronously and in a streamed manner.  The sample is now built as part of the SDK build, and is available in the `<SDK_ROOT>/bin/x64/Release` directory.  The source code for the sample is in the `<SDK_ROOT>/source/samples/nvigi.3d` directory.
-
 The 3D sample, `nvigi.3d` combines NVIGI and Donut [https://github.com/NVIDIAGameWorks/donut](https://github.com/NVIDIAGameWorks/donut) to create a sample app demonstrating an NVIGI AI integration.  Using NVIGI, it's possible to support multiple backends within single application. Sample app shows one such usecase using GGML CPU, CUDA, Vulkan and D3D12-based backends. Support for multiple backends ensures application developer can create wide variety of inference pipelines. In the sample, based on user selection, particular type of backend is instantiated and used for inferencing.
 
 The Donut-based NVIDIA NVIGI (In-Game Inference) 3D Sample is an interactive 3D application that is designed to show how one might integrate such AI features as speech recognition (ASR) and chatbots (GPT/LLM) into a UI-based workflow.  The focus in the sample is showing how to present the options to the user and run AI workflows without blocking the 3D interaction or rendering.  The sample defaults to rendering with Direct3D 12, but via a command-line option can switch to rendering via Vulkan.
+These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
+
+> **NOTE:**
+> With the 1.6.0 release, the NVIGI 3D Sample has been updated to focus on the more real-world case of showing only plugins for CPU, cloud and one given GPU inference API, rather than showing all plugins for a given model.  This is because in real-world applications, users will likely want to show only the plugins that are relevant to the inference API they are using for a given feature.  By default, this will be the D3D12 or VK backends, depending upon which rendering API is selected at launch.  To use CUDA-based plugins for GPU inference, use the `-cuda` command-line argument at launch, which will show only CUDA-based plugins for each model.
+
+> With the 1.5.0 release, the NVIGI 3D Sample has been updated to be based upon the new "Modern C++" (CXX) NVIGI wrappers; it also handles speech recognition asynchronously and in a streamed manner.  The sample is now built as part of the SDK build, and is available in the `<SDK_ROOT>/bin/<SDK_PLATFORM>/<Configuration>` directory.  The source code for the sample is in the `<SDK_ROOT>/source/samples/nvigi.3d` directory.
 
 > **IMPORTANT:**
 > For important changes and bug fixes included in the current release, please see the release notes for the SDK BEFORE use.
@@ -45,7 +48,7 @@ If you wish to use the OpenAI cloud models, you will need to generate an OpenAI 
 
 For those using a prebuilt NVIGI binary pack, the sample executable is available immediately and can be run.  For those building from source, building the SDK tree will also build the 3D Sample.
 
-To launch the sample, run `<SDK_ROOT>/bin/x64/Release/nvigi.3d.exe`, either by double-clicking the executable in Windows Explorer or by running it from a command prompt.  The sample will launch a window with a 3D scene and a UI on the left side of the window.
+To launch the sample, run `<SDK_ROOT>/bin/<SDK_PLATFORM>/<Configuration>/nvigi.3d.exe`, either by double-clicking the executable in Windows Explorer or by running it from a command prompt.  The sample will launch a window with a 3D scene and a UI on the left side of the window.
 
 The sample requires and looks for AI models and rendering media relative to the executable path.  Specifically, it looks for:
 - The models directory, which it finds by starting at the executable directory, looking for `<dir>/data/nvigi.models` such that it contains `nvigi.plugin.gpt.ggml`.  The code will check upward from the executable directory several times to find this.  This is done so that pre-built binary and GitHub source layouts are trivially supported with no user effort.
@@ -53,7 +56,7 @@ The sample requires and looks for AI models and rendering media relative to the 
 
 If required, the models directory may be specified explicitly via the command line argument `-pathToModels <path>`.  This is recommended if you have a non-standard layout.
 
-To run the rebuilt sample from within the debugger, simply set `nvigi.3d` as the startup project in Visual Studio and launch with debugging.
+To run the sample from within the debugger, set `nvigi.3d` as the startup project in Visual Studio and press F5. See the [Building and Debugging](BuildingAndDebugging.md) guide for complete setup instructions.
 
 ### The LLM System Prompt
 
@@ -208,9 +211,17 @@ In addition, if the GGML LLM/GPT plugin is used, the plugin may write a llama.lo
 
 ## (Re)Building the Sample
 
-The 3D Sample is automatically rebuilt along with the SDK.  However, the default build uses a pre-built version of the Donut rendering framework, pulled from packman.  It is also possible to rebuild the Sample against a locally-built version of Donut, which is useful for debugging or testing changes to the Sample itself.  To do this, you will need CMake installed on the development system and in the PATH.  Then, follow these steps:
+The 3D Sample is automatically rebuilt along with the SDK.  For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
 
-1. Open a VS2022 Developer Command Prompt to `<SDK_ROOT>/source/samples/nvigi.3d/opt-local-donut`
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
+
+However, the default build uses a pre-built version of the Donut rendering framework, pulled from packman.  It is also possible to rebuild the Sample against a locally-built version of Donut, which is useful for debugging or testing changes to the Sample itself.  To do this, you will need CMake installed on the development system and in the PATH.  Then, follow these steps:
+
+1. Open a Visual Studio Developer Command Prompt to `<SDK_ROOT>/source/samples/nvigi.3d/opt-local-donut`
 1. Download the Donut source code by running the script `01_pull.bat`.  By default, this will checkout the commit that was used to generate the pre-built version of Donut used in the sample.
     1. NOTE: This script has git use the SSH protocol to clone the repositories from GitHub; therefore, it expects you to have your git client set up with the proper SSH keys for your GitHub account. You can modify this script to use git with the HTTPS protocol instead if you would prefer not to worry about SSH keys.
 1. If desired, checkout a newer commit of Donut from within the new `<SDK_ROOT>/source/samples/nvigi.3d/opt-local-donut/Donut` directory, or edit the Donut code as desired.
@@ -222,7 +233,7 @@ The 3D Sample is automatically rebuilt along with the SDK.  However, the default
     1. Uncomment `donut_dir = ROOT.."source/samples/nvigi.3d/opt-local-donut/_package/donut"`
 1. Re-run the top-level `<SDK_ROOT>/setup.bat`
 1. Rebuild the SDK
-1. Rerun the top-level copy/packaging (`package.bat -<cfg>` if provided, `copy_sdk_binaries.bat <cfg>` if not)
+1. Rerun the top-level copy/packaging (`package.bat -<cfg>` if provided, `copy_sdk_binaries.bat [-x64|-arm64] <cfg>` if not)
 
 This will build the sample against the locally-built Donut code, which can then be debugged or tested as needed.
 

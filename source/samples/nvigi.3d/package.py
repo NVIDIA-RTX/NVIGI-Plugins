@@ -18,19 +18,24 @@ def get_components(externals):
     donut_prebuilt_ext = [
         {"dep":"donut_prebuilt", "target":"win-x64", "path":"external/donut",
          "name":"donut-prebuild-x86-x64", "version":"aa8412f-20250811_2","host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+        {"dep":"donut_prebuilt", "target":"win-arm64", "path":"external/donut",
+         "name":"donut-prebuild-x86-x66-arm64", "version":"aa8412f-20250811","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
     
     components = {
         '3d': {
             'platforms': supported_platforms,
             'exes': ['nvigi.3d'],
-            'bin_extras': [('shaders', 'shaders'), ('tts', '')],
+            'bin_extras': [('shaders', 'shaders'), ('spk_emb', 'spk_emb')],
             'sources': ['samples/nvigi.3d',
                         'samples/shared/cxx_wrappers'],
             'sources_skip': ['opt-local-donut/_bin', 'opt-local-donut/_build', 'opt-local-donut/_package', 'opt-local-donut/Donut'],
             'externals': [donut_prebuilt_ext, externals['nvtx_ext']],
             'premake': 'source/samples/nvigi.3d/premake.lua',
-            'data': ['nvigi.3d'],
+            'data': ['nvigi.3d',
+                     'nvigi.tts/chatterbox/spk_emb'],
         }
     }
     

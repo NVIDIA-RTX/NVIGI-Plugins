@@ -12,3 +12,5 @@ docs/tools/packman/packman text eol=lf
 *.wav filter=lfs diff=lfs merge=lfs -text
 *.bin filter=lfs diff=lfs merge=lfs -text
 external/cudaScg/nvapi.h filter=lfs diff=lfs merge=lfs -text
+source/tests/replay_test/external/Cyberpunk_2077-22-08-23/variables_and_utility_functions.cpp filter=lfs diff=lfs merge=lfs -text
+source/tests/replay_test/external/Cyberpunk_2077-22-08-23/variables_and_utility_functions.h filter=lfs diff=lfs merge=lfs -text

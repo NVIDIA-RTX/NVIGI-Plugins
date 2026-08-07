@@ -27,9 +27,14 @@
 #include <source/utils/nvigi.dsound/player.h>  // For audio playback
 #include "cxx_wrappers/asr/audio.hpp"
 
-// Note: nvigi_gpt.h, nvigi_asr_whisper.h, nvigi_tts.h, nvigi_cloud.h are included via wrappers
+// Note: nvigi_gpt.h, nvigi_asr_whisper.h, nvigi_tts_chatterbox.h, nvigi_cloud.h are included via wrappers
 
 // Standard library headers (some redundant with NVIGIContext.h but kept for clarity)
+#include <algorithm>
+#include <array>
+#include <fstream>       // For speaker JSON metadata
+#include <string_view>
+
 #include <assert.h>
 #include <codecvt>       // For wstring_convert
 #include <filesystem>    // For path operations
@@ -108,6 +113,38 @@ static std::wstring GetNVIGICoreDllPath() {
     auto basePath = std::filesystem::path(path).parent_path();
     return basePath;
 }
+
+static bool IsRunningOnARM64()
+{
+#ifdef _M_ARM64
+    donut::log::info("Compiled for Native ARM64 - some features disabled\n");
+    return true;
+#else
+    // Detect if the process is running under WoW64 (32-bit process on 64-bit Windows) and disable CIG if so.
+    HMODULE hKernel32 = GetModuleHandle(TEXT("kernel32.dll"));
+    if (hKernel32)
+    {
+        typedef BOOL(*IsWow64Process2Type)(HANDLE, USHORT*, USHORT*);
+        IsWow64Process2Type IsWow64Process2Ptr = (IsWow64Process2Type)GetProcAddress(hKernel32, "IsWow64Process2");
+        if (IsWow64Process2Ptr)
+        {
+            HANDLE process = GetCurrentProcess();
+            USHORT processMachine = 0;
+            USHORT nativeMachine = 0;
+            if (IsWow64Process2Ptr(process, &processMachine, &nativeMachine))
+            {
+                if (nativeMachine == IMAGE_FILE_MACHINE_ARM64)
+                {
+                    donut::log::info("Running emulated on ARM64 - some features disabled\n");
+                    return true;
+                }
+            }
+        }
+    }
+#endif
+	return false;
+}
+
 
 // Helper function to query plugin capabilities
 inline std::expected<nvigi::ASRWhisperCapabilitiesAndRequirements*, nvigi::asr::Error> query_capabilities(
@@ -194,7 +231,7 @@ inline std::expected<nvigi::CommonCapabilitiesAndRequirements*, nvigi::gpt::Erro
 }
 
 // Helper function to query plugin capabilities
-inline std::expected<nvigi::TTSCapabilitiesAndRequirements*, nvigi::tts::Error> query_capabilities(
+inline std::expected<nvigi::TTSChatterboxCapabilitiesAndRequirements*, nvigi::tts::Error> query_capabilities(
     nvigi::ITextToSpeech* itts,
     const nvigi::tts::ModelConfig& config,
     std::source_location loc = std::source_location::current()
@@ -208,33 +245,22 @@ inline std::expected<nvigi::TTSCapabilitiesAndRequirements*, nvigi::tts::Error> 
     common->vramBudgetMB = config.vram_budget_mb;
     common->utf8PathToModels = model_path_str.c_str();
 
-    nvigi::TTSCreationParameters* params = new nvigi::TTSCreationParameters;
-    nvigi::TTSASqFlowCreationParameters* ttsASqFlowParams = new nvigi::TTSASqFlowCreationParameters;
+    nvigi::TTSChatterboxCreationParameters* params = new nvigi::TTSChatterboxCreationParameters;
 
     // Chain common parameters
     if (auto res = params->chain(*common); res != nvigi::kResultOk) {
         delete common;
         delete params;
-        delete ttsASqFlowParams;
         return std::unexpected(nvigi::tts::Error(std::format("Failed to chain common parameters at {}:{}", loc.file_name(), loc.line())));
     }
 
-    // Chain TTS ASqFlow parameters
-    if (auto res = params->chain(*ttsASqFlowParams); res != nvigi::kResultOk) {
-        delete common;
-        delete params;
-        delete ttsASqFlowParams;
-        return std::unexpected(nvigi::tts::Error(std::format("Failed to chain TTS ASqFlow parameters at {}:{}", loc.file_name(), loc.line())));
-    }
-
     // Query capabilities
-    nvigi::TTSCapabilitiesAndRequirements* caps{};
+    nvigi::TTSChatterboxCapabilitiesAndRequirements* caps{};
     nvigi::getCapsAndRequirements(itts, *params, &caps);
 
     // Clean up parameters
     delete common;
     delete params;
-    delete ttsASqFlowParams;
 
     if (!caps) {
         return std::unexpected(nvigi::tts::Error(std::format("Failed to query capabilities at {}:{}", loc.file_name(), loc.line())));
@@ -243,18 +269,191 @@ inline std::expected<nvigi::TTSCapabilitiesAndRequirements*, nvigi::tts::Error> 
     return caps;
 }
 
-std::vector<std::string> GetPossibleTargetVoices(const std::wstring& directory) {
-    std::vector<std::string> binFiles;
-    for (const auto& entry : fs::directory_iterator(directory)) {
-        if (entry.path().extension() == ".bin") {
-            std::string filename = entry.path().filename().string();
-            if (filename.size() > 7 && filename.substr(filename.size() - 7) == "_se.bin") {
-                filename = filename.substr(0, filename.size() - 7);
+struct TTSLanguageOption {
+    const char* code;
+    const char* displayName;
+    const char* bundledVoiceStem;
+};
+
+static constexpr std::array<TTSLanguageOption, 23> kTTSLanguages = {{
+    {"ar", "Arabic", "arabic"},
+    {"da", "Danish", "danish"},
+    {"de", "German", "german"},
+    {"el", "Greek", "greek"},
+    {"en", "English", "english"},
+    {"es", "Spanish", "spanish"},
+    {"fi", "Finnish", "finnish"},
+    {"fr", "French", "french"},
+    {"he", "Hebrew", "hebrew"},
+    {"hi", "Hindi", "hindi"},
+    {"it", "Italian", "italian"},
+    {"ja", "Japanese", "japanese"},
+    {"ko", "Korean", "korean"},
+    {"ms", "Malay", "malay"},
+    {"nl", "Dutch", "dutch"},
+    {"no", "Norwegian", "norwegian"},
+    {"pl", "Polish", "polish"},
+    {"pt", "Portuguese", "portuguese"},
+    {"ru", "Russian", "russian"},
+    {"sv", "Swedish", "swedish"},
+    {"sw", "Swahili", "swahili"},
+    {"tr", "Turkish", "turkish"},
+    {"zh", "Chinese", "chinese"},
+}};
+
+static const TTSLanguageOption* FindTTSLanguage(std::string_view code)
+{
+    auto it = std::find_if(kTTSLanguages.begin(), kTTSLanguages.end(),
+        [code](const TTSLanguageOption& language) { return code == language.code; });
+    return it == kTTSLanguages.end() ? nullptr : &*it;
+}
+
+static std::string ExtractJSONStringField(std::string_view jsonPrefix, std::string_view field)
+{
+    const std::string quotedField = "\"" + std::string(field) + "\"";
+    size_t pos = jsonPrefix.find(quotedField);
+    if (pos == std::string_view::npos)
+        return {};
+
+    pos = jsonPrefix.find(':', pos + quotedField.size());
+    if (pos == std::string_view::npos)
+        return {};
+
+    const size_t valueStart = jsonPrefix.find('"', pos + 1);
+    if (valueStart == std::string_view::npos)
+        return {};
+
+    const size_t valueEnd = jsonPrefix.find('"', valueStart + 1);
+    if (valueEnd == std::string_view::npos)
+        return {};
+
+    return std::string(jsonPrefix.substr(valueStart + 1, valueEnd - valueStart - 1));
+}
+
+struct TTSVoiceMetadata {
+    std::string stem;
+    std::string modelType;
+    std::string defaultLanguage;
+};
+
+static std::string InferLanguageFromBundledVoiceName(std::string_view voiceStem)
+{
+    auto it = std::find_if(kTTSLanguages.begin(), kTTSLanguages.end(),
+        [voiceStem](const TTSLanguageOption& language) { return voiceStem == language.bundledVoiceStem; });
+    return it == kTTSLanguages.end() ? std::string{} : std::string(it->code);
+}
+
+// Speaker JSON files are large because they contain base64 tensors. All metadata
+// written by the extraction tool is at the beginning, so reading a small prefix is
+// enough and avoids decoding every embedding merely to populate the UI.
+static std::vector<TTSVoiceMetadata> GetTTSVoiceMetadata(const std::wstring& directory)
+{
+    static std::mutex cacheMutex;
+    static std::map<std::wstring, std::vector<TTSVoiceMetadata>> cache;
+
+    std::scoped_lock lock(cacheMutex);
+    if (auto cached = cache.find(directory); cached != cache.end())
+        return cached->second;
+
+    std::vector<TTSVoiceMetadata> voices;
+    std::error_code ec;
+    if (fs::exists(directory, ec))
+    {
+        for (const auto& entry : fs::directory_iterator(directory, ec))
+        {
+            if (entry.path().extension() != ".json")
+                continue;
+
+            TTSVoiceMetadata voice{};
+            voice.stem = entry.path().stem().string();
+            if (voice.stem == "speaker_base")
+                continue;
+
+            std::ifstream file(entry.path(), std::ios::binary);
+            if (file)
+            {
+                std::array<char, 4096> prefix{};
+                file.read(prefix.data(), prefix.size());
+                const std::string_view jsonPrefix(prefix.data(), static_cast<size_t>(file.gcount()));
+                voice.modelType = ExtractJSONStringField(jsonPrefix, "model_type");
+                voice.defaultLanguage = ExtractJSONStringField(jsonPrefix, "default_language");
             }
-            binFiles.push_back(filename);
+
+            // Backward compatibility for legacy JSONs. New embeddings should always
+            // carry model_type; bundled language-named voices also get a filename
+            // fallback until all downstream packages include default_language.
+            if (voice.modelType.empty())
+            {
+                const bool legacyTurbo = voice.stem == "aaron_turbo" ||
+                    voice.stem == "lucy_turbo";
+                voice.modelType = legacyTurbo ? "turbo" : "multilingual";
+            }
+            if (!voice.defaultLanguage.empty() && !FindTTSLanguage(voice.defaultLanguage))
+            {
+                donut::log::warning("Ignoring unsupported default_language '%s' in speaker JSON '%s'",
+                    voice.defaultLanguage.c_str(), entry.path().string().c_str());
+                voice.defaultLanguage.clear();
+            }
+            if (voice.defaultLanguage.empty())
+                voice.defaultLanguage = InferLanguageFromBundledVoiceName(voice.stem);
+
+            voices.push_back(std::move(voice));
         }
     }
-    return binFiles;
+
+    std::sort(voices.begin(), voices.end(),
+        [](const TTSVoiceMetadata& a, const TTSVoiceMetadata& b) { return a.stem < b.stem; });
+    cache.emplace(directory, voices);
+    return voices;
+}
+
+// Chatterbox Turbo and Multilingual embeddings are not interchangeable. Filter
+// using the JSON's model_type metadata rather than relying on filename conventions.
+static std::vector<std::string> GetPossibleTargetVoices(const std::wstring& directory, nvigi::TTSChatterboxModelType modelType) {
+    std::vector<std::string> voices;
+    const std::string_view wantedModelType =
+        modelType == nvigi::TTSChatterboxModelType::eTurbo ? "turbo" : "multilingual";
+    for (const auto& voice : GetTTSVoiceMetadata(directory)) {
+        if (voice.modelType == wantedModelType)
+            voices.push_back(voice.stem);
+    }
+    return voices;
+}
+
+static std::optional<std::string> GetVoiceDefaultLanguage(const std::wstring& directory, std::string_view voiceStem)
+{
+    for (const auto& voice : GetTTSVoiceMetadata(directory))
+    {
+        if (voice.stem == voiceStem && !voice.defaultLanguage.empty())
+            return voice.defaultLanguage;
+    }
+    return std::nullopt;
+}
+
+static void ApplyVoiceDefaultLanguage(const std::wstring& directory,
+    nvigi::TTSChatterboxModelType modelType, std::string_view voiceStem, std::string& selectedLanguage)
+{
+    if (modelType == nvigi::TTSChatterboxModelType::eTurbo)
+    {
+        selectedLanguage = "en";
+        return;
+    }
+
+    if (auto preferred = GetVoiceDefaultLanguage(directory, voiceStem))
+        selectedLanguage = *preferred;
+    else if (!FindTTSLanguage(selectedLanguage))
+        selectedLanguage = "en";
+}
+
+// Speaker-embedding directory. Prefer the explicit path supplied via
+// -pathToSpeakerEmbeddings; otherwise use spk_emb/ next to the binary
+// (populated at build time by premake's postbuildcommand and at package time via bin_extras).
+inline std::wstring GetSpeakerEmbeddingDir(const std::string& /*modelsPath*/, const std::string& explicitDir) {
+    if (!explicitDir.empty()) {
+        static std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> convert;
+        return convert.from_bytes(explicitDir);
+    }
+    return (fs::path(GetNVIGICoreDllPath()) / "spk_emb").wstring();
 }
 
 NVIGIContext& NVIGIContext::Get() {
@@ -488,7 +687,7 @@ bool NVIGIContext::AddASRPlugin(const std::string& backend, bool available)
     // Convert backend string to plugin ID
     nvigi::PluginID id = nvigi::asr::backend_to_plugin_id(backend);
     std::string name = "asr." + backend;
-    
+
     if (CheckPluginCompat(id, name))
     {
         nvigi::IAutoSpeechRecognition* iasr{};
@@ -544,7 +743,7 @@ bool NVIGIContext::AddTTSPlugin(const std::string& backend, bool available)
     // Convert backend string to plugin ID
     nvigi::PluginID id = nvigi::tts::backend_to_plugin_id(backend);
     std::string name = "tts." + backend;
-    
+
     if (CheckPluginCompat(id, name))
     {
         nvigi::ITextToSpeech* itts{};
@@ -570,7 +769,7 @@ bool NVIGIContext::AddTTSPlugin(const std::string& backend, bool available)
             return false;
         }
 
-        nvigi::TTSCapabilitiesAndRequirements* caps = *caps_result;
+        nvigi::TTSChatterboxCapabilitiesAndRequirements* caps = *caps_result;
         nvigi::CommonCapabilitiesAndRequirements& models = *(caps->common);
         for (uint32_t i = 0; i < models.numSupportedModels; i++)
         {
@@ -584,6 +783,9 @@ bool NVIGIContext::AddTTSPlugin(const std::string& backend, bool available)
             info->m_vram = models.modelMemoryBudgetMB[i];
             info->m_modelStatus = !available ? ModelStatus::UNAVAILABLE : (models.modelFlags[i] & nvigi::kModelFlagRequiresDownload)
                 ? ModelStatus::AVAILABLE_MANUAL_DOWNLOAD : ModelStatus::AVAILABLE_LOCALLY;
+            // Capture the model family (Turbo / Multilingual) so create + runtime params match.
+            if (caps->modelTypes && i < caps->n_modelTypes)
+                info->m_ttsModelType = caps->modelTypes[i];
             m_tts.m_pluginModelsMap[info->m_guid].push_back(info);
         }
 
@@ -611,6 +813,10 @@ bool NVIGIContext::Initialize_preDeviceManager(nvrhi::GraphicsAPI api, int argc,
         {
             m_shippedModelsPath = argv[++i];
         }
+        else if (!strcmp(argv[i], "-pathToSpeakerEmbeddings"))
+        {
+            m_speakerEmbeddingsPath = argv[++i];
+        }
         else if (!strcmp(argv[i], "-systemPromptGPT")) {
             m_systemPromptGPT = argv[++i];
         }
@@ -634,6 +840,13 @@ bool NVIGIContext::Initialize_preDeviceManager(nvrhi::GraphicsAPI api, int argc,
         {
             m_skipLaunchLoading = true;
 		}
+    }
+
+    m_runningOnARM64 = IsRunningOnARM64();
+    if (m_runningOnARM64)
+    {
+        donut::log::info("Running on ARM64 - CiG disabled\n");
+        m_useCiG = false;
     }
 
     // Get executable path for SDK location
@@ -930,7 +1143,15 @@ bool NVIGIContext::Initialize_preDeviceCreate(donut::app::DeviceManager* deviceM
     {
         donut::app::InstanceParameters instParams{};
 #ifdef _DEBUG
-        instParams.enableDebugRuntime = true;
+        if (m_runningOnARM64)
+        {
+            donut::log::info("Running on ARM64 - D3D Debug disabled\n");
+            instParams.enableDebugRuntime = false;
+        }
+        else
+        {
+            instParams.enableDebugRuntime = true;
+        }
 #endif
 
         params.enableComputeQueue = true;
@@ -1124,6 +1345,7 @@ bool NVIGIContext::Initialize_postDevice()
 
                 if (result) {
                     m_gptInstance = std::move(*result);
+                    AttachGPTTelemetry(nvigi::gpt::backend_to_plugin_id(gptInfo->m_backend));
                     // Create chat interface with default settings using emplace
                     m_gptChat.emplace(m_gptInstance->create_chat({
                         .tokens_to_predict = 200,
@@ -1143,11 +1365,13 @@ bool NVIGIContext::Initialize_postDevice()
             {
                 m_gpt.m_ready.store(false);
             }
+            m_gpt.m_loading.store(false);
 
             PluginModelInfoPtr asrInfo = m_asr.m_info;
 
             if (asrInfo)
             {
+                m_asr.m_loading.store(true);
                 // Build ModelConfig
                 nvigi::asr::ModelConfig model_config{
                     .backend = asrInfo->m_backend,
@@ -1195,20 +1419,25 @@ bool NVIGIContext::Initialize_postDevice()
             {
                 m_asr.m_ready.store(false);
             }
+            m_asr.m_loading.store(false);
 
             PluginModelInfoPtr ttsInfo = m_tts.m_info;
 
-            std::vector<std::string> targetVoices = GetPossibleTargetVoices(GetNVIGICoreDllPath());
-            // The initial value of the selected voice, if non-empty, was the voice we'd prefer if it is available
+            const nvigi::TTSChatterboxModelType ttsModelType =
+                ttsInfo ? ttsInfo->m_ttsModelType : m_ttsInferenceCtx.m_currentModelType;
+            const std::wstring speakerEmbeddingDir =
+                GetSpeakerEmbeddingDir(m_shippedModelsPath, m_speakerEmbeddingsPath);
+            std::vector<std::string> targetVoices = GetPossibleTargetVoices(speakerEmbeddingDir, ttsModelType);
+            // The initial value, if non-empty, is the preferred voice when it is compatible.
             if (std::find(targetVoices.begin(), targetVoices.end(), m_ttsInferenceCtx.m_selectedTargetVoice) == targetVoices.end())
-            {
-                // We could not find that voice, so pick the first valid one...
-                if (!targetVoices.empty())
-                    m_ttsInferenceCtx.m_selectedTargetVoice = targetVoices[0];
-            }
+                m_ttsInferenceCtx.m_selectedTargetVoice = targetVoices.empty() ? "" : targetVoices.front();
+            ApplyVoiceDefaultLanguage(speakerEmbeddingDir, ttsModelType,
+                m_ttsInferenceCtx.m_selectedTargetVoice, m_ttsInferenceCtx.m_selectedLanguage);
 
             if (ttsInfo)
             {
+                m_ttsInferenceCtx.m_currentModelType = ttsInfo->m_ttsModelType;
+                m_tts.m_loading.store(true);
                 // Build ModelConfig
                 nvigi::tts::ModelConfig model_config{
                     .backend = ttsInfo->m_backend,
@@ -1216,7 +1445,7 @@ bool NVIGIContext::Initialize_postDevice()
                     .model_path = ttsInfo->m_modelRoot.empty() ? m_shippedModelsPath : ttsInfo->m_modelRoot,
                     .num_threads = 1,
                     .vram_budget_mb = m_tts.m_vramBudget,
-                    .warm_up_models = true
+                    .model_type = ttsInfo->m_ttsModelType
                 };
 
                 nvigi::vulkan::VulkanConfig vk_config{};
@@ -1245,9 +1474,14 @@ bool NVIGIContext::Initialize_postDevice()
             {
                 m_tts.m_ready.store(false);
             }
+            m_tts.m_loading.store(false);
 
             return S_OK;
         };
+    m_gpt.m_loading.store(true);
+    m_asr.m_loading.store(true);
+    m_tts.m_loading.store(true);
+
     m_loadingThread = std::make_unique<std::thread>(loadASR);
 
     return true;
@@ -1277,11 +1511,17 @@ void NVIGIContext::Shutdown()
     m_hwiCommon.reset();
     m_cig.reset();
 
+    // Stop the TTS worker before destroying the instance it uses.
+    StopTTSWorker();
 	m_ttsInstance.reset();
 	m_gptChat.reset();
+	// Destroy the instance (joins the plugin's async worker) before detaching telemetry,
+	// so no perf event can be mid-emit when we unregister. We hold the perf interface ref
+	// until then, which keeps the plugin loaded across the instance destroy.
 	m_gptInstance.reset();
+	DetachGPTTelemetry();
 	m_asrInstance.reset();
-    
+
     m_core.reset();
 }
 
@@ -1297,7 +1537,9 @@ void NVIGIContext::ReloadGPTModel(PluginModelInfoPtr newGptInfo)
 
     m_gpt.m_info = newGptInfo;
 
-    if (!newGptInfo || (newGptInfo->m_modelStatus == ModelStatus::AVAILABLE_MANUAL_DOWNLOAD))
+    // A null model selection means the user explicitly requested that GPT be unloaded.
+    // Preserve the current model only when an unavailable manual-download option is selected.
+    if (newGptInfo && newGptInfo->m_modelStatus == ModelStatus::AVAILABLE_MANUAL_DOWNLOAD)
     {
         m_gpt.m_info = prevGptInfo;
         return;
@@ -1306,7 +1548,10 @@ void NVIGIContext::ReloadGPTModel(PluginModelInfoPtr newGptInfo)
     m_gpt.m_ready.store(false);
 
     m_gptChat.reset();
+    // Destroy the instance before detaching telemetry (see Destroy()): the async worker is
+    // joined here, so no perf callback can be in flight when DetachGPTTelemetry unregisters.
     m_gptInstance.reset();
+    DetachGPTTelemetry();
 
     if (!newGptInfo)
     {
@@ -1361,6 +1606,7 @@ void NVIGIContext::ReloadGPTModel(PluginModelInfoPtr newGptInfo)
 
             if (result) {
                 m_gptInstance = std::move(*result);
+                AttachGPTTelemetry(nvigi::gpt::backend_to_plugin_id(newGptInfo->m_backend));
                 // Create chat interface with default settings using emplace
                 m_gptChat.emplace(m_gptInstance->create_chat({
                     .tokens_to_predict = 200,
@@ -1411,6 +1657,7 @@ void NVIGIContext::ReloadGPTModel(PluginModelInfoPtr newGptInfo)
 
                     if (fallback_result) {
                         m_gptInstance = std::move(*fallback_result);
+                        AttachGPTTelemetry(nvigi::gpt::backend_to_plugin_id(prevGptInfo->m_backend));
                         m_gptChat.emplace(m_gptInstance->create_chat({
                             .tokens_to_predict = 200,
                             .batch_size = 2048,
@@ -1428,7 +1675,9 @@ void NVIGIContext::ReloadGPTModel(PluginModelInfoPtr newGptInfo)
                     m_gpt.m_ready.store(false);
                 }
             }
+            m_gpt.m_loading.store(false);
         };
+    m_gpt.m_loading.store(true);
     m_loadingThread = std::make_unique<std::thread>(loadModel);
 }
 
@@ -1500,7 +1749,9 @@ void NVIGIContext::ReloadASRModel(PluginModelInfoPtr newAsrInfo)
                 donut::log::error("Unable to create ASR instance/model: %s", result.error().what().c_str());
                 m_asr.m_ready.store(false);
             }
+            m_asr.m_loading.store(false);
         };
+    m_asr.m_loading.store(true);
     m_loadingThread = std::make_unique<std::thread>(loadModel);
 }
 
@@ -1516,6 +1767,8 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
     m_tts.m_info = newTtsInfo;
     m_ttsInput = "";
 
+    // Tear down the worker before destroying the instance it calls into.
+    StopTTSWorker();
     m_ttsInstance.reset();
 
     if (!newTtsInfo)
@@ -1523,6 +1776,16 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
         m_tts.m_ready.store(false);
         return;
     }
+
+    m_ttsInferenceCtx.m_currentModelType = newTtsInfo->m_ttsModelType;
+    const std::wstring speakerEmbeddingDir =
+        GetSpeakerEmbeddingDir(m_shippedModelsPath, m_speakerEmbeddingsPath);
+    const std::vector<std::string> targetVoices =
+        GetPossibleTargetVoices(speakerEmbeddingDir, m_ttsInferenceCtx.m_currentModelType);
+    if (std::find(targetVoices.begin(), targetVoices.end(), m_ttsInferenceCtx.m_selectedTargetVoice) == targetVoices.end())
+        m_ttsInferenceCtx.m_selectedTargetVoice = targetVoices.empty() ? "" : targetVoices.front();
+    ApplyVoiceDefaultLanguage(speakerEmbeddingDir, m_ttsInferenceCtx.m_currentModelType,
+        m_ttsInferenceCtx.m_selectedTargetVoice, m_ttsInferenceCtx.m_selectedLanguage);
 
     auto loadModel = [this, newTtsInfo]()->void
         {
@@ -1534,7 +1797,7 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
                 .model_path = newTtsInfo->m_modelRoot.empty() ? m_shippedModelsPath : newTtsInfo->m_modelRoot,
                 .num_threads = 1,
                 .vram_budget_mb = m_tts.m_vramBudget,
-                .warm_up_models = true
+                .model_type = newTtsInfo->m_ttsModelType
             };
 
             nvigi::vulkan::VulkanConfig vk_config{};
@@ -1558,7 +1821,9 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
                 donut::log::error("Unable to create TTS instance/model: %s", result.error().what().c_str());
                 m_tts.m_ready.store(false);
             }
+            m_tts.m_loading.store(false);
         };
+    m_tts.m_loading.store(true);
     m_loadingThread = std::make_unique<std::thread>(loadModel);
 }
 
@@ -1745,6 +2010,7 @@ void NVIGIContext::ResetGPT()
     if (m_gptAsyncOp)
         return;
 
+    m_gpt.m_ready.store(false);
     m_conversationInitialized = false;
     m_gptAsyncOp = m_gptChat->send_message_polled(
         { .role = nvigi::gpt::Instance::Chat::Message::Role::System,
@@ -1769,7 +2035,6 @@ void NVIGIContext::LaunchGPT(std::string prompt)
     }
 
     m_gpt.m_running.store(true);
-    m_gptFirstTokenTimer.Start();
     m_nvtxGptFirstTokenRangeId = nvtxRangeStartA("nvigi.3d: GPT time to first token");
     m_nvtxGptFirstTokenRangeActive = true;
 
@@ -1847,14 +2112,12 @@ void NVIGIContext::PollGPT()
                 }
                 str = result->tokens; // Show immediately!
 
-                // Stop timer on first token
-                if (!str.empty() && m_gptFirstTokenTimer.running) {
+                // End the NVTX first-token range on the first token (for Nsight timelines).
+                // On-screen TTFT now comes from the GPT perf HUD (GPTPerformanceData::timeToFirstTokenMs).
+                if (!str.empty() && m_nvtxGptFirstTokenRangeActive) {
                     nvtx3::scoped_range r{ "Received first token" };
-                    m_gptFirstTokenTimer.Stop();
-                    if (m_nvtxGptFirstTokenRangeActive) {
-                        nvtxRangeEnd(m_nvtxGptFirstTokenRangeId);
-                        m_nvtxGptFirstTokenRangeActive = false;
-                    }
+                    nvtxRangeEnd(m_nvtxGptFirstTokenRangeId);
+                    m_nvtxGptFirstTokenRangeActive = false;
                 }
 
                 // Clean up response text (remove common tags)
@@ -1954,6 +2217,22 @@ void NVIGIContext::AppendTTSText(std::string text, bool done)
     }
 }
 
+// True if the text has at least one character worth synthesizing. The Chatterbox
+// engine rejects empty / punctuation-only / whitespace-only input ("No speakable
+// content"), which otherwise surfaces as a spurious "speech generation failed"
+// error. GPT occasionally emits such chunks, so callers skip them.
+static bool ttsHasSpeakableContent(const std::string& s)
+{
+    for (unsigned char c : s)
+    {
+        if (c >= 128) return true;                  // non-ASCII (e.g. accented letters)
+        if (c >= '0' && c <= '9') return true;
+        if (c >= 'A' && c <= 'Z') return true;
+        if (c >= 'a' && c <= 'z') return true;
+    }
+    return false;
+}
+
 void NVIGIContext::LaunchTTS(std::string prompt, bool final)
 {
     nvtx3::scoped_range r{ "LaunchTTS" };
@@ -1966,18 +2245,36 @@ void NVIGIContext::LaunchTTS(std::string prompt, bool final)
         m_newInferenceSequence = false;
     }
 
-    // Remove non-UTF-8 characters inside a string
-    auto removeNonUTF8 = [](const std::string& input)->std::string
+    // Drop only *malformed* UTF-8 byte sequences while preserving valid multi-byte
+    // characters (accented Latin letters, CJK, etc.). The previous implementation
+    // discarded every byte >= 0x80, which silently deleted accents for languages
+    // like French ("cafe\u0301" -> "caf") and broke Multilingual output entirely.
+    auto sanitizeUTF8 = [](const std::string& input)->std::string
         {
             std::string output;
-            int countNonUtf8 = 0;
-            for (char ch : input) {
-                if (ch >= 0 && ch <= 127) { // ASCII range (valid UTF-8 single byte)
-                    output += ch;
+            output.reserve(input.size());
+            const size_t n = input.size();
+            for (size_t i = 0; i < n; )
+            {
+                unsigned char c = static_cast<unsigned char>(input[i]);
+                size_t len;
+                if (c < 0x80)                len = 1; // ASCII (0xxxxxxx)
+                else if ((c & 0xE0) == 0xC0) len = 2; // 110xxxxx
+                else if ((c & 0xF0) == 0xE0) len = 3; // 1110xxxx
+                else if ((c & 0xF8) == 0xF0) len = 4; // 11110xxx
+                else { ++i; continue; }               // invalid lead byte -> drop
+
+                if (i + len > n) { ++i; continue; }   // truncated sequence -> drop lead
+
+                bool valid = true;
+                for (size_t k = 1; k < len; ++k)
+                {
+                    if ((static_cast<unsigned char>(input[i + k]) & 0xC0) != 0x80) { valid = false; break; }
                 }
-                else {
-                    countNonUtf8++;
-                }
+                if (!valid) { ++i; continue; }        // bad continuation byte -> drop lead
+
+                output.append(input, i, len);
+                i += len;
             }
             return output;
         };
@@ -1999,94 +2296,142 @@ void NVIGIContext::LaunchTTS(std::string prompt, bool final)
             return result;
         };
 
-    std::string promptNonUTF8 = removeNonUTF8(preprocessPrompt(prompt));
+    std::string promptSanitized = sanitizeUTF8(preprocessPrompt(prompt));
 
-    m_ttsTexts.push(std::tuple<std::string,bool>(promptNonUTF8, final));
+    // Drop non-final chunks with no speakable content (empty / punctuation / whitespace
+    // only). Feeding these to generate() makes the engine error out. The final sentinel
+    // is always let through so the worker can flush and clear m_running.
+    if (!final && !ttsHasSpeakableContent(promptSanitized))
+        return;
+
+    // Hand the chunk to the dedicated TTS worker. We intentionally use the synchronous
+    // generate() path (driven on a background thread) rather than per-chunk generate_async:
+    // chatterbox tears its async streaming job down on every END_PROMPT, and a new
+    // generate_async issued while that teardown is in flight can orphan the queued text
+    // (symptoms: a response not spoken, or its tail spoken with the next prompt).
+    StartTTSWorker();
+    {
+        std::scoped_lock lock(m_ttsQueueMtx);
+        m_ttsTexts.push(std::tuple<std::string, bool>(promptSanitized, final));
+    }
+    m_ttsQueueCv.notify_one();
 
     m_tts.m_running.store(true);
 }
 
-void NVIGIContext::PollTTS()
-{    
-    if (m_ttsAsyncOp && !m_ttsAsyncOp->is_complete())
+void NVIGIContext::StartTTSWorker()
+{
+    if (m_ttsWorker)
+        return;
+    m_ttsWorkerStop.store(false);
+    m_ttsWorker = std::make_unique<std::thread>([this]() { TTSWorkerLoop(); });
+}
+
+void NVIGIContext::StopTTSWorker()
+{
+    if (!m_ttsWorker)
+        return;
+    m_ttsWorkerStop.store(true);
+    m_ttsQueueCv.notify_all();
+    if (m_ttsWorker->joinable())
+        m_ttsWorker->join();
+    m_ttsWorker.reset();
+
+    // Drain any pending input/queued chunks so a reload starts clean.
     {
-        nvtx3::scoped_range r{ "PollTTS received message" };
+        std::scoped_lock lock(m_ttsQueueMtx);
+        std::queue<std::tuple<std::string, bool>> empty;
+        std::swap(m_ttsTexts, empty);
+    }
+    m_ttsInput.clear();
+    m_tts.m_running.store(false);
+}
 
-        // Try to get results (non-blocking!)
-        if (auto result = m_ttsAsyncOp->try_get_results()) {
-            if (!result->audio.empty()) {
-                m_ttsFirstAudioTimer.Stop();
-                if (m_nvtxTtsFirstAudioRangeActive) {
-                    nvtx3::scoped_range r{ "Received first audio" };
-                    nvtxRangeEnd(m_nvtxTtsFirstAudioRangeId);
-                    m_nvtxTtsFirstAudioRangeActive = false;
-                }
+void NVIGIContext::TTSWorkerLoop()
+{
+    static std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> convert;
 
-                // Write audio chunk to file
-                // Accumulate audio
-                std::vector<int16_t>* tempChunkAudio = new std::vector<int16_t>;
-                for (size_t i = 0; i < result->audio.size(); i++) {
-                    m_ttsOutputAudio.push_back(result->audio[i]);
-                    tempChunkAudio->push_back(result->audio[i]);
-                }
+    while (true)
+    {
+        std::tuple<std::string, bool> item;
+        {
+            std::unique_lock<std::mutex> lk(m_ttsQueueMtx);
+            m_ttsQueueCv.wait(lk, [this]() { return m_ttsWorkerStop.load() || !m_ttsTexts.empty(); });
+            if (m_ttsTexts.empty())
+                return;  // stop requested with nothing left to speak
+            item = std::move(m_ttsTexts.front());
+            m_ttsTexts.pop();
+        }
 
-                // Play audio chunk in a separate thread
-                auto playAudio = [](const std::vector<int16_t>* audio_data_int16, std::mutex& mtxPlayAudio) -> void {
-                    nvtx3::scoped_range r{ "play audio chunk" };
-                    constexpr int bytesPerSample = 16;
-                    constexpr int sampling_rate = 22050;
+        const std::string text = std::get<0>(item);
+        const bool final = std::get<1>(item);
 
-                    mtxPlayAudio.lock();
-                    nvigi::utils::Player player(bytesPerSample, sampling_rate);
-                    nvigi::utils::Buffer buffer(player,
-                        audio_data_int16->data(),
-                        (DWORD)(audio_data_int16->size() * sizeof(int16_t)));
-                    buffer.Play();
-                    buffer.Wait();
-                    mtxPlayAudio.unlock();
-                    delete audio_data_int16;
+        if (ttsHasSpeakableContent(text) && m_ttsInstance && m_tts.m_ready.load())
+        {
+            nvigi::tts::RuntimeConfig config;
+            config.model_type = m_ttsInferenceCtx.m_currentModelType;
+            const bool isMultilingual =
+                config.model_type == nvigi::TTSChatterboxModelType::eMultilingual;
+            const std::string language =
+                isMultilingual && FindTTSLanguage(m_ttsInferenceCtx.m_selectedLanguage)
+                ? m_ttsInferenceCtx.m_selectedLanguage : "en";
+            config.set_language(language);
+
+            std::string speakerJsonPath = convert.to_bytes(GetSpeakerEmbeddingDir(m_shippedModelsPath, m_speakerEmbeddingsPath))
+                + "/" + m_ttsInferenceCtx.m_selectedTargetVoice + ".json";
+
+            // Stream audio chunks out as they are produced by the synchronous generate().
+            // The callback runs on this worker thread; playback happens on short-lived
+            // threads serialized by mtxPlayAudio so playback order is preserved and
+            // overlaps with synthesis of subsequent chunks.
+            auto cb = [this](const int16_t* samples, size_t numSamples,
+                             nvigi::tts::ExecutionState state) -> nvigi::tts::ExecutionState
+            {
+                if (samples && numSamples > 0)
+                {
+                    if (m_nvtxTtsFirstAudioRangeActive)
+                    {
+                        m_ttsFirstAudioTimer.Stop();
+                        nvtxRangeEnd(m_nvtxTtsFirstAudioRangeId);
+                        m_nvtxTtsFirstAudioRangeActive = false;
+                    }
+
+                    auto chunkAudio = std::make_shared<std::vector<int16_t>>(samples, samples + numSamples);
+                    m_ttsOutputAudio.insert(m_ttsOutputAudio.end(), chunkAudio->begin(), chunkAudio->end());
+
+                    auto playAudio = [](std::shared_ptr<std::vector<int16_t>> audio, std::mutex& mtxPlayAudio) -> void
+                    {
+                        constexpr int bytesPerSample = 16;
+                        constexpr int sampling_rate = 24000;   // Chatterbox outputs 24 kHz
+                        std::scoped_lock playLock(mtxPlayAudio);
+                        nvigi::utils::Player player(bytesPerSample, sampling_rate);
+                        nvigi::utils::Buffer buffer(player, audio->data(), (DWORD)(audio->size() * sizeof(int16_t)));
+                        buffer.Play();
+                        buffer.Wait();
                     };
 
-                m_ttsInferenceCtx.playAudioThreads.push(
-                    std::make_unique<std::thread>(playAudio, tempChunkAudio, std::ref(m_ttsInferenceCtx.mtxPlayAudio)));
-            }
+                    m_ttsInferenceCtx.playAudioThreads.push(
+                        std::make_unique<std::thread>(playAudio, chunkAudio, std::ref(m_ttsInferenceCtx.mtxPlayAudio)));
+                }
+
+                return m_ttsWorkerStop.load() ? nvigi::tts::ExecutionState::Cancel : state;
+            };
+
+            auto result = m_ttsInstance->generate(text, speakerJsonPath, config, cb);
+            if (!result)
+                donut::log::error("TTS generation failed: %s", result.error().what().c_str());
         }
+
+        if (final)
+            m_tts.m_running.store(false);
     }
-    else // either !m_ttsAsyncOp or m_ttsAsyncOp is complete
-    {
-        if (!m_ttsTexts.empty())
-        {
-            if (m_ttsAsyncOp)
-            {
-                m_ttsAsyncOp->reset();
-                m_ttsAsyncOp.reset();
-            }
+}
 
-            auto prompt = m_ttsTexts.front();
-            m_ttsTexts.pop();
-            m_ttsInputDone = std::get<1>(prompt); 
-
-            // Setup runtime config
-            nvigi::tts::RuntimeConfig config;
-            config.n_timesteps = 16;
-
-            static std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> convert;
-            std::string targetPathSpectrogram = convert.to_bytes(GetNVIGICoreDllPath().c_str()) + "/" + m_ttsInferenceCtx.m_selectedTargetVoice + "_se.bin";
-            m_ttsAsyncOp = m_ttsInstance->generate_async(std::get<0>(prompt), targetPathSpectrogram, config).value();
-        }
-    }
-
-    if (m_ttsInputDone && m_ttsAsyncOp && m_ttsAsyncOp->is_complete())
-    {
-        m_ttsAsyncOp->reset();
-        m_ttsAsyncOp.reset();
-        m_tts.m_running.store(false);
-        if (m_nvtxTtsFirstAudioRangeActive) {
-            nvtx3::scoped_range r{ "Received first audio" };
-            nvtxRangeEnd(m_nvtxTtsFirstAudioRangeId);
-            m_nvtxTtsFirstAudioRangeActive = false;
-        }
-    }
+void NVIGIContext::PollTTS()
+{
+    // TTS generation and audio playback are driven entirely by the dedicated TTS worker
+    // thread (see TTSWorkerLoop). Nothing to poll on the render thread; this is kept as a
+    // no-op so the per-frame call site (alongside PollASR/PollGPT) stays unchanged.
 }
 
 void NVIGIContext::FlushInferenceThread()
@@ -2406,21 +2751,67 @@ bool NVIGIContext::BuildOptionsUI()
                     if (ModelsComboBox("##TTS", m_tts.m_automaticBackendSelection, m_tts, newInfo))
                         ReloadTTSModel(newInfo);
 
-                    // Add comboBox for target voices files
+                    // Add comboBox for target voice files (filtered by JSON model_type).
+                    const std::wstring speakerEmbeddingDir =
+                        GetSpeakerEmbeddingDir(m_shippedModelsPath, m_speakerEmbeddingsPath);
+                    const std::vector<std::string> targetVoices =
+                        GetPossibleTargetVoices(speakerEmbeddingDir, m_ttsInferenceCtx.m_currentModelType);
+                    const std::string previousVoice = m_ttsInferenceCtx.m_selectedTargetVoice;
+                    if (std::find(targetVoices.begin(), targetVoices.end(), previousVoice) == targetVoices.end())
+                        m_ttsInferenceCtx.m_selectedTargetVoice =
+                            targetVoices.empty() ? "" : targetVoices.front();
+                    if (previousVoice != m_ttsInferenceCtx.m_selectedTargetVoice)
+                        ApplyVoiceDefaultLanguage(speakerEmbeddingDir, m_ttsInferenceCtx.m_currentModelType,
+                            m_ttsInferenceCtx.m_selectedTargetVoice, m_ttsInferenceCtx.m_selectedLanguage);
+
                     ImGui::Text("Voice Name");
-                    std::vector<std::string> targetVoices = GetPossibleTargetVoices(GetNVIGICoreDllPath());
-                    if (ImGui::BeginCombo("##TargetVoices", m_ttsInferenceCtx.m_selectedTargetVoice.empty() ? "Select a target voice" : m_ttsInferenceCtx.m_selectedTargetVoice.c_str())) {
-                        for (const auto& file : targetVoices) {
-                            bool isSelected = (m_ttsInferenceCtx.m_selectedTargetVoice == file);
-                            if (ImGui::Selectable(file.c_str(), isSelected)) {
+                    if (ImGui::BeginCombo("##TargetVoices", m_ttsInferenceCtx.m_selectedTargetVoice.empty()
+                        ? "Select a target voice" : m_ttsInferenceCtx.m_selectedTargetVoice.c_str()))
+                    {
+                        for (const auto& file : targetVoices)
+                        {
+                            const bool isSelected = m_ttsInferenceCtx.m_selectedTargetVoice == file;
+                            if (ImGui::Selectable(file.c_str(), isSelected))
+                            {
                                 m_ttsInferenceCtx.m_selectedTargetVoice = file;
+                                ApplyVoiceDefaultLanguage(speakerEmbeddingDir, m_ttsInferenceCtx.m_currentModelType,
+                                    file, m_ttsInferenceCtx.m_selectedLanguage);
                             }
-                            if (isSelected) {
+                            if (isSelected)
                                 ImGui::SetItemDefaultFocus();
-                            }
                         }
                         ImGui::EndCombo();
                     }
+
+                    const bool isMultilingual =
+                        m_ttsInferenceCtx.m_currentModelType == nvigi::TTSChatterboxModelType::eMultilingual;
+                    if (!isMultilingual)
+                        m_ttsInferenceCtx.m_selectedLanguage = "en";
+                    const TTSLanguageOption* selectedLanguage =
+                        FindTTSLanguage(m_ttsInferenceCtx.m_selectedLanguage);
+                    const std::string languagePreview = selectedLanguage
+                        ? std::string(selectedLanguage->displayName) + " (" + selectedLanguage->code + ")"
+                        : "Select a language";
+
+                    ImGui::Text("Language");
+                    ImGui::BeginDisabled(!isMultilingual);
+                    if (ImGui::BeginCombo("##TTSLanguage", languagePreview.c_str()))
+                    {
+                        for (const auto& language : kTTSLanguages)
+                        {
+                            const bool isSelected = m_ttsInferenceCtx.m_selectedLanguage == language.code;
+                            const std::string label =
+                                std::string(language.displayName) + " (" + language.code + ")";
+                            if (ImGui::Selectable(label.c_str(), isSelected))
+                                m_ttsInferenceCtx.m_selectedLanguage = language.code;
+                            if (isSelected)
+                                ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::EndDisabled();
+                    if (!isMultilingual)
+                        ImGui::TextDisabled("Chatterbox Turbo supports English only.");
                     ImGui::EndDisabled();
                 }
                 ImGui::EndTabItem();
@@ -2471,6 +2862,10 @@ void NVIGIContext::BuildModelsStatusUI()
 
         std::string tts_voice = "TTS Voice: " + m_ttsInferenceCtx.m_selectedTargetVoice;
         ImGui::Text(tts_voice.c_str());
+        const TTSLanguageOption* language = FindTTSLanguage(m_ttsInferenceCtx.m_selectedLanguage);
+        ImGui::Text("TTS Language: %s (%s)",
+            language ? language->displayName : "Unknown",
+            m_ttsInferenceCtx.m_selectedLanguage.c_str());
     }
     else
     {
@@ -2539,8 +2934,8 @@ void NVIGIContext::BuildChatUI()
             }
         }
 
-        // Do not show Send when ASR or GPT is running, or when we're recording audio
-        if (!m_gpt.m_running &&!m_tts.m_running)
+        // Do not show Send when ASR or GPT is running, when we're recording audio, or when we are loading any model
+        if (!m_gpt.m_running &&!m_tts.m_running && !(m_asr.m_loading || m_gpt.m_loading || m_tts.m_loading))
         {
             if (!m_asr.m_running)
             {
@@ -2605,16 +3000,19 @@ void NVIGIContext::BuildChatUI()
                 ImGui::SameLine();
                 if (ImGui::Button("Reset Chat"))
                 {
-                    m_conversationInitialized = false;
+                    ResetGPT();
                     messages.clear();
                     messages.push_back({ Message::Type::Answer, "Conversation Reset: I'm here to chat - type a query or record audio to interact!" });
                 }
             }
         }
+        else
+        {
+            if (m_asr.m_loading || m_gpt.m_loading || m_tts.m_loading)
+                ImGui::Text("Loading models please wait ...");
+        }
         if (ImGui::BeginChild("Performance"))
         {
-            if (m_gpt.m_ready)
-                ImGui::Text("GPT First Token: %.2f ms", m_gptFirstTokenTimer.GetElapsedMiliseconds());
             if (m_tts.m_ready)
                 ImGui::Text("TTS First Audio: %.2f ms", m_ttsFirstAudioTimer.GetElapsedMiliseconds());
         }
@@ -2623,10 +3021,117 @@ void NVIGIContext::BuildChatUI()
     }
     else
     {
-        if (m_gpt.m_info == nullptr || m_asr.m_info == nullptr)
+        if (m_asr.m_loading || m_gpt.m_loading || m_tts.m_loading)
             ImGui::Text("Loading models please wait ...");
         else
             ImGui::Text("No models selected ...");
+    }
+}
+
+// GPT performance HUD: its own floating window in the top-right corner of
+// the viewport. Kept separate from the main panel so the chat-history
+// growth in BuildChatUI can't push it off-screen. Consumes the same
+// IPerformanceTelemetry data path an external profiler would - proves the
+// interface works end-to-end.
+void NVIGIContext::BuildGPTPerfUI()
+{
+    nvigi::GPTPerformanceData snapshot{};
+    bool hasSample = false;
+    {
+        std::lock_guard<std::mutex> lk(m_gptPerfMtx);
+        snapshot = m_gptPerfLast;
+        hasSample = m_gptPerfHasSample;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, 10.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+
+    const ImGuiWindowFlags hudFlags =
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+
+    if (ImGui::Begin("GPT Perf", nullptr, hudFlags))
+    {
+        if (hasSample)
+        {
+            // Derived metrics are not stored on GPTPerformanceData; compute them here
+            // at the point of display.
+            const float tps = (snapshot.decodeTimeMs > 0.0f && snapshot.outputTokens > 0)
+                ? snapshot.outputTokens * 1000.0f / snapshot.decodeTimeMs : 0.0f;
+            const float reusePct = (snapshot.inputTokens > 0)
+                ? 100.0f * snapshot.cachedTokens / snapshot.inputTokens : 0.0f;
+
+            ImGui::Text("GPT perf (last call)");
+            ImGui::Separator();
+            ImGui::Text("TTFT:      %7.1f ms", snapshot.timeToFirstTokenMs);
+            ImGui::Text("Prefill:   %7.1f ms", snapshot.prefillTimeMs);
+            ImGui::Text("Decode:    %7.1f ms", snapshot.decodeTimeMs);
+            ImGui::Text("Total:     %7.1f ms", snapshot.totalTimeMs);
+            ImGui::Text("Prompt:    %7u tok (%u cached)", snapshot.inputTokens, snapshot.cachedTokens);
+            ImGui::Text("Reuse:     %6.1f %%", reusePct);
+            ImGui::Text("Output:    %7u tok",  snapshot.outputTokens);
+            ImGui::Text("Throughput:%7.1f t/s", tps);
+        }
+        else
+        {
+            ImGui::Text("GPT perf: waiting for inference...");
+        }
+    }
+    ImGui::End();
+}
+
+void NVIGIContext::OnGPTPerfEvent(const nvigi::PerformanceEvent* ev, void* userData)
+{
+    // Runs on the inference worker thread. Contract: return promptly, no re-entry.
+    auto* self = static_cast<NVIGIContext*>(userData);
+    if (!self || !ev) return;
+
+    if (auto* gpd = nvigi::findStruct<nvigi::GPTPerformanceData>(static_cast<const nvigi::BaseStructure*>(&ev->_base)))
+    {
+        std::lock_guard<std::mutex> lk(self->m_gptPerfMtx);
+        self->m_gptPerfLast = *gpd;
+        self->m_gptPerfHasSample = true;
+    }
+}
+
+void NVIGIContext::AttachGPTTelemetry(nvigi::PluginID id)
+{
+    if (m_gptPerfApi) return; // already attached
+
+    nvigi::IPerformanceTelemetry* iperf{};
+    nvigi::Result rc = nvigiGetInterfaceDynamic(id, &iperf, m_core->loadInterface());
+    if (rc != nvigi::kResultOk || !iperf)
+    {
+        donut::log::info("GPT performance telemetry not available on this plugin (rc=0x%x)", rc);
+        return;
+    }
+
+    nvigi::PerformanceCallbackHandle h{};
+    if (iperf->registerCallback(&NVIGIContext::OnGPTPerfEvent, this, &h) != nvigi::kResultOk)
+    {
+        auto unloadFn = m_core->unloadInterface();
+        unloadFn(id, iperf);
+        return;
+    }
+    m_gptPerfApi = iperf;
+    m_gptPerfHandle = h;
+    m_gptPerfPluginId = id;
+}
+
+void NVIGIContext::DetachGPTTelemetry()
+{
+    if (!m_gptPerfApi) return;
+    m_gptPerfApi->unregisterCallback(m_gptPerfHandle);
+    auto unloadFn = m_core->unloadInterface();
+    unloadFn(m_gptPerfPluginId, m_gptPerfApi);
+    m_gptPerfApi = nullptr;
+    m_gptPerfHandle = 0;
+    {
+        std::lock_guard<std::mutex> lk(m_gptPerfMtx);
+        m_gptPerfHasSample = false;
+        m_gptPerfLast = {};
     }
 }
 
@@ -2650,6 +3155,7 @@ void NVIGIContext::BuildUI()
     BuildModelsStatusUI();
     BuildOptionsUI();
     BuildChatUI();
+    BuildGPTPerfUI();
 }
 
 void NVIGIContext::GetVRAMStats(size_t& current, size_t& budget)

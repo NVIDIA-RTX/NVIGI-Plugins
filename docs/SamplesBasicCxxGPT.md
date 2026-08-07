@@ -33,20 +33,15 @@ For cloud inference, configure the model in your cloud provider dashboard:
 | Plugin | Model Name | GUID | URL |
 | ------ | ---------- | ---- | ---- |
 | nvigi.plugin.gpt.cloud.rest | gpt-3.5-turbo | E9102ACB-8CD8-4345-BCBF-CCF6DC758E58 | https://api.openai.com/v1/chat/completions | 
-| nvigi.plugin.gpt.cloud.rest | Llama 3.2 3B Instruct | 01F43B70-CE23-42CA-9606-74E80C5ED0B6 | https://integrate.api.nvidia.com/v1/chat/completions |
+| nvigi.plugin.gpt.cloud.rest | Llama 3.1 8B Instruct | 40EE38B1-D89E-4B5C-A85C-B82FAB7541B9 | https://integrate.api.nvidia.com/v1/chat/completions |
 | nvigi.plugin.gpt.cloud.rest | Local LlamaCPP Server | 77A3AC99-0000-0000-0000-000000000000 | http://localhost:8080/v1/chat/completions |
 
 See the top-level documentation that shipped with your development pack for information on how to download these models.
 
-## Building the Sample
-
-The sample is built as part of the SDK build process. After building, copy the binaries using:
-
-```sh
-copy_sdk_binaries.bat <cfg>
-```
-
-This ensures all DLLs and the executable are in the same directory (`bin\x64\Release`).
+These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_MODELS>`: the root of the models tree for the SDK plugins, normally `data/nvigi.models`
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
 
 ## How to Use the GPT Sample
 
@@ -56,13 +51,13 @@ This ensures all DLLs and the executable are in the same directory (`bin\x64\Rel
 2. Run the command:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models <SDK_MODELS> --sdk bin\x64\Release
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models <SDK_MODELS> --sdk bin\<SDK_PLATFORM>\<Configuration>
 ```
 
 3. In a standard layout binary development pack or GitHub source tree:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration>
 ```
 
 4. Wait for the initial system prompt to complete
@@ -75,13 +70,13 @@ bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64
 To use a cloud provider (e.g., OpenAI):
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend cloud --token YOUR_API_KEY --guid "{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}"
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_API_KEY --guid "{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}"
 ```
 
 To use NVIDIA NIM:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend cloud --token YOUR_NVIDIA_API_KEY --guid "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}"
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_NVIDIA_API_KEY --guid "{40EE38B1-D89E-4B5C-A85C-B82FAB7541B9}"
 ```
 
 ### Local LlamaCPP
@@ -92,7 +87,7 @@ running natively in IGI, but it will allow evalutation of new model qualitative 
 To connect to a LlamaCPP instance running on your system:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend cloud --token "0" --guid "{77A3AC99-0000-0000-0000-000000000000}"
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token "0" --guid "{77A3AC99-0000-0000-0000-000000000000}"
 ```
 
 Note: Latest releases of llama.cpp can be found here, along with the llama-server.exe that needs to be started: https://github.com/ggml-org/llama.cpp/releases
@@ -124,25 +119,29 @@ Usage: nvigi.basic.gpt.cxx [options]
 ### Use a different local model:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --guid "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}"
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --guid "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}"
 ```
 
 ### Use Vulkan backend with 4-bit cache quantization:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend vulkan --cache-type q4_0
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend vulkan --cache-type q4_0
 ```
 
 ### Custom VRAM budget for large models:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --vram 16384
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --vram 16384
 ```
 
 ### Cloud with custom JSON request body:
 
+A ready-to-use example body ships with the sample as `cloud_test.json`. The JSON
+overrides the request built from the model card, including the `model` field, so
+the body must name a model the endpoint actually serves:
+
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend cloud --token YOUR_KEY --json custom_request.json
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_KEY --guid "{40EE38B1-D89E-4B5C-A85C-B82FAB7541B9}" --json custom_request.json
 ```
 
 ## API Patterns Demonstrated
@@ -204,7 +203,7 @@ The sample supports different KV cache quantization types to balance memory usag
 Use `--cache-type` to select:
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --cache-type q4_0
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --cache-type q4_0
 ```
 
 ## Cloud Provider Configuration
@@ -212,7 +211,7 @@ bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64
 ### OpenAI
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release ^
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> ^
     --backend cloud ^
     --token sk-... ^
     --guid "{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}"
@@ -221,7 +220,7 @@ bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64
 ### NVIDIA NIM
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release ^
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> ^
     --backend cloud ^
     --token nvapi-... ^
     --guid "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}"
@@ -230,7 +229,7 @@ bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64
 ### Custom OpenAI-Compatible API
 
 ```sh
-bin\x64\Release\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\x64\Release ^
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> ^
     --backend cloud ^
     --url https://your-api.com/v1/chat/completions ^
     --token your-token ^
@@ -272,17 +271,26 @@ This sample demonstrates:
 - `std::expected` for error handling
 - Cloud and local inference with unified API
 
+## Building the Sample
+
+The sample is built as part of the SDK build process. For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
+
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
+
 ## Run in Debugger
 
-To run `nvigi.basic.gpt.cxx` in the debugger:
+For the general procedure and background, see the [Building and Debugging](BuildingAndDebugging.md) guide. The settings specific to this sample are:
 
-1. One-time setup in the project file:
-    1. In the MSVC IDE, edit the project config settings for `nvigi/samples/nvigi.basic.cxx/gpt`
-    1. Navigate to the "Debugging" settings
-    1. Set "Command" to `<SDK_ROOT>\bin\x64\Release\nvigi.basic.gpt.cxx.exe`
-    1. Set "Command Arguments" as needed (see command line options above)
-    1. Set "Working Directory" to `<SDK_ROOT>/bin/x64/Release`
-1. Build the desired non-production config; Release is recommended
-1. After each (re-)build, re-run `copy_sdk_binaries.bat <cfg>`
-1. The sample can now be run in the debugger
+| Property | Value |
+|----------|-------|
+| **VS Project** | `nvigi/samples/nvigi.basic.cxx/gpt` |
+| **Command** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe` |
+| **Command Arguments** | `--models data\nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration>` |
+| **Working Directory** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>` |
+
+
 

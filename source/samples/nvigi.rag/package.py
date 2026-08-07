@@ -19,7 +19,9 @@ def get_components(externals):
             'platforms': supported_platforms,
             'exes': ['nvigi.rag'],
             'sources': ['samples/nvigi.rag'],
-            'premake': 'source/samples/nvigi.rag/premake.lua'
+            'premake': 'source/samples/nvigi.rag/premake.lua',
+            'data': ['nvigi.rag']
+
         }
     }
     

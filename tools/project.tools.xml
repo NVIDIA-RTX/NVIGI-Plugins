@@ -9,4 +9,8 @@
 			<package name="python" version="3.8.19+nv2-windows-x86_64" platforms="windows-x86_64" />
 			<package name="python" version="3.11.9+nv2-linux-x86_64" platforms="linux-x86_64" />
 	</dependency>
+	<dependency name="cmake-windows-x86_64" linkPath="cmake-windows-x86_64">
+			<!-- public-->
+			<package name="cmake-windows-x86_64" version="3.25.1" platforms="windows-x86_64" />
+	</dependency>
 </project>

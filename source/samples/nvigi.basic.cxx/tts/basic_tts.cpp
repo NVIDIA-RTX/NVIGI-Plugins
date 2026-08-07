@@ -14,7 +14,7 @@ extern "C" __declspec(dllexport) const char* D3D12SDKPath = ".\\D3D12\\";
 
 // NVIGI includes
 #include <nvigi.h>
-#include <nvigi_tts.h>
+#include <nvigi_tts_chatterbox.h>
 #include <nvigi_d3d12.h>
 #include <nvigi_vulkan.h>
 #include <nvigi_stl_helpers.h>
@@ -33,7 +33,7 @@ extern "C" __declspec(dllexport) const char* D3D12SDKPath = ".\\D3D12\\";
 // Simple audio player helper
 struct AudioPlayer {
     static void play_audio(const int16_t* samples, size_t count) {
-        static nvigi::utils::Player player(16, 22050); // 16-bit PCM, 22050 Hz
+        static nvigi::utils::Player player(16, 24000); // 16-bit PCM, 24 kHz (Chatterbox)
         nvigi::utils::Buffer buffer(player, samples, static_cast<DWORD>(count * sizeof(int16_t)));
         buffer.Play();
         buffer.Wait();
@@ -52,15 +52,14 @@ int main(int argc, char** argv) {
             .add_command("m", "models", " model repo location", "", true)
             .add_command("t", "threads", " number of threads", "8")
             .add_command("", "backend", " backend to use - d3d12, cuda, vulkan", "d3d12")
-            .add_command("", "guid", " TTS model guid in registry format", "{16EEB8EA-55A8-4F40-BECE-CE995AF44101}")
-            .add_command("", "vram", " the amount of vram to use in MB", "2048")
+            .add_command("", "guid", " TTS model guid in registry format", "{019BD494-0D97-7223-B9D5-C9286933B8B7}")
+            .add_command("", "vram", " the amount of vram to use in MB", "4096")
             .add_command("", "log-level", " logging level 0-2", "0")
             .add_command("", "text", " text to synthesize", "Hello! This is a test of the text to speech system.")
-            .add_command("", "target", " path to target voice spectrogram", "", true)
+            .add_command("", "speaker", " path to speaker embedding JSON", "", true)
             .add_command("", "output", " output WAV file path", "output.wav")
-            .add_command("", "speed", " speech speed (0.5 - 2.0)", "1.0")
-            .add_command("", "language", " language code (en, en-us, en-uk, es, de)", "en")
-            .add_command("", "timesteps", " number of timesteps for TTS inference (16-32)", "16")
+            .add_command("", "multilingual", " use the multilingual model (default: turbo)")
+            .add_command("", "language", " language code for multilingual model (en, fr, zh, ja, ko, ...)", "en")
             .add_command("", "async", " use async mode (polled, non-blocking)")
             .add_command("", "play", " play audio in real-time using DirectSound")
             .add_command("", "print-system-info", " print system information", "");
@@ -113,6 +112,8 @@ int main(int argc, char** argv) {
 
             // Create TTS instance
             std::cout << "\n=== Creating TTS Instance ===\n";
+            const nvigi::TTSChatterboxModelType model_type = parser.has("multilingual")
+                ? nvigi::TTSChatterboxModelType::eMultilingual : nvigi::TTSChatterboxModelType::eTurbo;
             std::unique_ptr<Instance> instance;
             instance = Instance::create(
                 ModelConfig{
@@ -121,7 +122,7 @@ int main(int argc, char** argv) {
                     .model_path = parser.get("models"),
                     .num_threads = parser.get_int("threads"),
                     .vram_budget_mb = parser.get_size_t("vram"),
-                    .warm_up_models = true
+                    .model_type = model_type
                 },
                 d3d12_config,
                 vk_config,
@@ -148,19 +149,17 @@ int main(int argc, char** argv) {
             std::cout << "\n";
 
             std::string text = parser.get("text").data();
-            std::string target_path = parser.get("target").data();
+            std::string speaker_path = parser.get("speaker").data();
             std::string output_path = parser.get("output").data();
-            float speed = parser.get_float("speed");
             std::string language = parser.get("language").data();
-            int timesteps = parser.get_int("timesteps");
             bool play_audio = parser.has("play");
 
             std::cout << "Text: \"" << text << "\"\n";
-            std::cout << "Target Voice: " << target_path << "\n";
+            std::cout << "Speaker: " << speaker_path << "\n";
             std::cout << "Output: " << output_path << "\n";
-            std::cout << "Speed: " << speed << "x\n";
-            std::cout << "Language: " << language << "\n";
-            std::cout << "Timesteps: " << timesteps << "\n";
+            std::cout << "Model: " << (model_type == nvigi::TTSChatterboxModelType::eMultilingual ? "multilingual" : "turbo") << "\n";
+            if (model_type == nvigi::TTSChatterboxModelType::eMultilingual)
+                std::cout << "Language: " << language << "\n";
 #ifdef NVIGI_WINDOWS
             std::cout << "Real-time Playback: " << (play_audio ? "Enabled" : "Disabled") << "\n";
 #endif
@@ -168,10 +167,8 @@ int main(int argc, char** argv) {
 
             // Configure runtime parameters
             auto config = RuntimeConfig{}
-                .set_speed(speed)
-                .set_language(language)
-                .set_timesteps(timesteps)
-                .set_flash_attention(true);
+                .set_model_type(model_type)
+                .set_language(language);
 
             bool use_async = parser.has("async");
 
@@ -180,7 +177,7 @@ int main(int argc, char** argv) {
                 std::cout << "Starting async speech generation...\n";
 
                 // Start async operation
-                auto op = instance->generate_async(text, target_path, config).value();
+                auto op = instance->generate_async(text, speaker_path, config).value();
 
                 // Create WAV writer
                 WAVWriter wav_writer(output_path);
@@ -260,7 +257,7 @@ int main(int argc, char** argv) {
                 // Generate speech (blocking call)
                 auto result = instance->generate(
                     text,
-                    target_path,
+                    speaker_path,
                     config,
                     [&wav_writer, &total_samples, play_audio](const int16_t* audio, size_t samples, ExecutionState state) -> ExecutionState {
                         if (state == ExecutionState::DataPending || state == ExecutionState::Done) {

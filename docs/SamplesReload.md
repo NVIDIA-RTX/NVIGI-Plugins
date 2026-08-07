@@ -2,14 +2,11 @@
 
 The D3D12 model-reloading sample, `nvigi.reload` shows how a D3D12-based NVIGI application can manually load and unload models for D3D12 GGML-based plugins to/from VRAM.  This allows an application to reclaim VRAM when inference is not in use, or to have two model instances ready to quickly swap in and out of VRAM as desired, avoiding having to choose between time-consuming load-from file and keeping multiple models in VRAM at once.  It is automatically built as a part of the SDK build.  It allows direct typing "to" an LLM as well as the ability to select when to switch models without reloading from file.  It shows the current VRAM use along the way.  Nore that the VRAM use may not match what is shown as available in other tools such as `nvidia-smi`.  This is because D3D12 manages its own memory, and so once a model is loaded that uses a given amount of memory, when that model is unloaded, the memory is indeed available to other D3D12 app uses (e.g. textures), but D3D12 may not release the memory back to the OS for use by other applications.
 
-Because of the SDK layout, once the components are built they will be under the `_artifacts` tree; in order for the SDK to run an app like the sample, all of these DLLs and the executable must be in the same directory.  We do this by copying the DLLs and EXE into the `bin\x64\Release` directory, and running the app from within that directory, so all plugins are available.
-
-Normally, whether the plugins have been built from a binary, "standard layout" app developer pack or from GitHub source, this is done via the `copy_sdk_binaries.bat`, whose use is described in the base documentation for the binary app developer pack or GitHub README.  The rest of this document assumes that the binaries are up to date and have been copied.
-
 These instructions make reference to a set of directories; the location of these directories differ between binary app developer pack and GitHub source.  The documentation for each of these define the locations for these directories in the particular use:
-- `<SDK_ROOT>`: the root of the SDK, which contains the `bin` directory for the SDK
-- `<SDK_MODELS>`: the root of the models tree for the SDK, normally named `data/nvigi.models`
-- `<SDK_TEST>`: the root of the test data tree for the SDK, normally named `data/nvigi.test`
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_MODELS>`: the root of the models tree for the SDK plugins, normally `data/nvigi.models`
+- `<SDK_TEST>`: the root of the test data tree for the SDK plugins, normally `data/nvigi.test`
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
 
 
 ## Download Required Models
@@ -39,11 +36,11 @@ To run `nvigi.reload` from the command line, take the following steps (`--models
 1. Open a command prompt in `<SDK_ROOT>`
 2. Run the command:
 ```sh
-bin\x64\Release\nvigi.reload.exe --models <SDK_MODELS>
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.reload.exe --models <SDK_MODELS>
 ```
 3. In a standard layout binary development pack or GitHub source tree, launching from a current working directory of the `<SDK_ROOT>` directory, this is:
 ```sh
-bin\x64\Release\nvigi.reload.exe --models data/nvigi.models
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.reload.exe --models data/nvigi.models
 ```
 
 Here are the command line options:
@@ -56,16 +53,24 @@ Usage: nvigi.reload [options]
   --vram                    the amount of vram to use in MB (default: 8192)
 ```
 
+## Building the Sample
+
+The sample is built as part of the SDK build process. For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
+
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
+
 ## Run in Debugger
 
-To run `nvigi.reload` in the debugger, we must ensure that all of the plugins and the `nvigi.reload.exe` app are copied into one directory, the SDK bin directory.  Then, MSVC's debugger must know to launch the copy, not the original, or it will not find the plugins.  Take the following steps:
+For the general procedure and background, see the [Building and Debugging](BuildingAndDebugging.md) guide. The settings specific to this sample are:
 
-1. One-time setup in the project file (needs to be redone if `_project` is deleted):
-    1. In the MSVC IDE, edit the project config settings for `nvigi/samples/nvigi.reload`
-    1. Navigate to the "Debugging" settings
-    1. Set "Command" to `<SDK_ROOT>\bin\x64\Release\nvigi.reload.exe`
-    1. Set "Command Arguments" as needed (see the command line options in the above section)
-    1. Set "Working Directory" to `<SDK_ROOT>/bin/x64/Release`
-1. Build the desired non-production config of the SDK; Release is recommended (it is optimized, but contains symbols)
-1. After each (re-)build, re-run `copy_sdk_binaries.bat <cfg>`
-1. The sample can now be run in the debugger.
+| Property | Value |
+|----------|-------|
+| **VS Project** | `nvigi/samples/nvigi.reload` |
+| **Command** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>\nvigi.reload.exe` |
+| **Command Arguments** | `--models data\nvigi.models` |
+| **Working Directory** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>` |
+

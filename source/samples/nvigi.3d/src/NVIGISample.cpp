@@ -3,6 +3,7 @@
 //
 
 #include "NVIGISample.h"
+#include <cmath>
 #include <thread>
 
 #if USE_DX12
@@ -94,8 +95,6 @@ NVIGISample::NVIGISample(DeviceManager* deviceManager, UIData& ui, const std::st
         SetCurrentSceneName("/media/sponza-plus.scene.json");
     else
         SetCurrentSceneName("/native/" + sceneName);
-
-    deviceManager->m_callbacks.afterPresent = NVIGIContext::PresentEnd;
 };
 
 // Functions of interest
@@ -468,6 +467,33 @@ void NVIGISample::SetCurrentSceneName(const std::string& sceneName)
     m_CurrentSceneName = sceneName;
 
     BeginLoadingScene(m_RootFs, m_CurrentSceneName);
+}
+
+bool NVIGISample::ApplyCameraPose(const CameraPose& pose)
+{
+    if (!donut::math::all(donut::math::isfinite(pose.position)) ||
+        !donut::math::all(donut::math::isfinite(pose.direction)) ||
+        !donut::math::all(donut::math::isfinite(pose.up)))
+        return false;
+
+    const float directionLength = length(pose.direction);
+    const float upLength = length(pose.up);
+    if (directionLength <= 1e-4f || upLength <= 1e-4f)
+        return false;
+
+    const float3 direction = pose.direction / directionLength;
+    float3 up = pose.up / upLength;
+    if (std::abs(dot(direction, up)) > 0.98f)
+    {
+        up = float3(0.f, 1.f, 0.f);
+        if (std::abs(dot(direction, up)) > 0.98f)
+            up = float3(0.f, 0.f, 1.f);
+    }
+
+    m_FirstPersonCamera.LookTo(pose.position, direction, up);
+    m_CameraPreviousMatrix = m_FirstPersonCamera.GetWorldToViewMatrix();
+    m_PreviousViewsValid = false;
+    return true;
 }
 
 bool NVIGISample::KeyboardUpdate(int key, int scancode, int action, int mods)

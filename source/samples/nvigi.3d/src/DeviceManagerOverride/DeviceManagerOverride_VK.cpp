@@ -4,18 +4,19 @@
 
 #include <donut/app/DeviceManager_VK.h>
 #include <donut/core/log.h>
-#include "../nvigi/NVIGIContext.h"
 
 #if DONUT_WITH_VULKAN
 
 class DeviceManagerOverride_VK : public DeviceManager_VK
 {
 public:
-    DeviceManagerOverride_VK();
+    explicit DeviceManagerOverride_VK(bool enableCiG);
 
 protected:
     bool createDeviceCustom();
     bool CreateDevice() override;
+
+    bool m_enableCiG = false;
 };
 
 #define CHECK(a) if (!(a)) { return false; }
@@ -53,7 +54,8 @@ static std::vector<T> setToVector(const std::unordered_set<T>& set)
 }
 
 
-DeviceManagerOverride_VK::DeviceManagerOverride_VK()
+DeviceManagerOverride_VK::DeviceManagerOverride_VK(bool enableCiG)
+    : m_enableCiG(enableCiG)
 {
     // Initialize base extensions that this class always needs
     optionalExtensions.device.insert(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
@@ -73,7 +75,7 @@ DeviceManagerOverride_VK::DeviceManagerOverride_VK()
 
     
     // Add CIG (Compute in Graphics) extensions if CIG is enabled
-    if (NVIGIContext::Get().IsCIGEnabled())
+    if (m_enableCiG)
     {
         optionalExtensions.instance.insert(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
         optionalExtensions.device.insert(VK_NV_EXTERNAL_COMPUTE_QUEUE_EXTENSION_NAME);
@@ -263,7 +265,7 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
     
     // External compute queue for CIG support
     VkExternalComputeQueueDeviceCreateInfoNV externalComputeQueueCreateInfo{};
-    if (externalComputeQueueSupported && NVIGIContext::Get().IsCIGEnabled())
+    if (externalComputeQueueSupported && m_enableCiG)
     {
         externalComputeQueueCreateInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_COMPUTE_QUEUE_DEVICE_CREATE_INFO_NV;
         externalComputeQueueCreateInfo.pNext = nullptr;
@@ -342,7 +344,7 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
 
     // Setup pNext chain for device creation, optionally including external compute queue info for CIG
     void* deviceCreatePNext = &vulkan14features;
-    if (externalComputeQueueSupported && NVIGIContext::Get().IsCIGEnabled())
+    if (externalComputeQueueSupported && m_enableCiG)
     {
         externalComputeQueueCreateInfo.pNext = deviceCreatePNext;
         deviceCreatePNext = &externalComputeQueueCreateInfo;
@@ -472,9 +474,9 @@ bool DeviceManagerOverride_VK::CreateDevice()
     return true;
 }
 
-donut::app::DeviceManager* CreateVK()
+donut::app::DeviceManager* CreateVK(bool enableCiG)
 {
-    return new DeviceManagerOverride_VK();
+    return new DeviceManagerOverride_VK(enableCiG);
 }
 
 #endif // DONUT_WITH_VULKAN

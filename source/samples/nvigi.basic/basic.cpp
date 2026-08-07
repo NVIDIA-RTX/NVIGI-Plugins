@@ -36,7 +36,7 @@ extern "C" __declspec(dllexport) const char* D3D12SDKPath = ".\\D3D12\\";
 #include <nvigi.h>
 #include "nvigi_asr_whisper.h"
 #include "nvigi_gpt.h"
-#include "nvigi_tts.h"
+#include "nvigi_tts_chatterbox.h"
 #include "nvigi_cloud.h"
 #include <source/utils/nvigi.dsound/recorder.h>
 #include <nvigi_stl_helpers.h>
@@ -588,19 +588,19 @@ int ReleaseGPT()
 
 #ifdef NVIGI_WINDOWS
 int InitTTS(const std::string& modelDir, const std::string& ttsBackend,
-    const std::string& extendedPhonemeDict, const std::string& guidTTS, size_t vramBudgetMB)
+    const std::string& guidTTS, size_t vramBudgetMB)
 {
     loggingPrint(nvigi::LogType::eInfo, "Initializing TTS\n");
 
     //! TTS Interface and Instance
-    nvigiCtx.ttsId = nvigi::plugin::tts::asqflow_ggml::cuda::kId;
+    nvigiCtx.ttsId = nvigi::plugin::tts::chatterbox::ggml::cuda::kId;
     if (ttsBackend == "cuda")
     {
-        nvigiCtx.ttsId = nvigi::plugin::tts::asqflow_ggml::cuda::kId;
+        nvigiCtx.ttsId = nvigi::plugin::tts::chatterbox::ggml::cuda::kId;
     }
     else if (ttsBackend == "vulkan")
     {
-        nvigiCtx.ttsId = nvigi::plugin::tts::asqflow_ggml::vulkan::kId;
+        nvigiCtx.ttsId = nvigi::plugin::tts::chatterbox::ggml::vulkan::kId;
     }
     else
     {
@@ -617,18 +617,17 @@ int InitTTS(const std::string& modelDir, const std::string& ttsBackend,
     std::string selectedGuid = guidTTS;
     if (selectedGuid.empty())
     {
-        // GGML
-        selectedGuid = "{16EEB8EA-55A8-4F40-BECE-CE995AF44101}";
-        loggingPrint(nvigi::LogType::eInfo, ("Auto-selecting GGML TTS model: " + selectedGuid + "\n").c_str());
+        // Chatterbox Turbo (English)
+        selectedGuid = "{019BD494-0D97-7223-B9D5-C9286933B8B7}";
+        loggingPrint(nvigi::LogType::eInfo, ("Auto-selecting Chatterbox Turbo TTS model: " + selectedGuid + "\n").c_str());
     }
 
-    nvigi::TTSCreationParameters ttsParams{};
-    nvigi::TTSASqFlowCreationParameters asqfParams{};
+    nvigi::TTSChatterboxCreationParameters ttsParams{};
     nvigi::CommonCreationParameters ttsCommon{};
 
    
     {
-        asqfParams.extendedPhonemesDictPath = extendedPhonemeDict.c_str();
+        ttsParams.modelType = nvigi::TTSChatterboxModelType::eTurbo;
 
         ttsCommon.utf8PathToModels = modelDir.c_str();
         ttsCommon.numThreads = n_threads;
@@ -637,11 +636,6 @@ int InitTTS(const std::string& modelDir, const std::string& ttsBackend,
         if (NVIGI_FAILED(result, ttsCommon.chain(ttsParams)))
         {
             loggingPrint(nvigi::LogType::eError, "TTS param chaining failed");
-            return -1;
-        }
-        if (NVIGI_FAILED(result, ttsCommon.chain(asqfParams)))
-        {
-            loggingPrint(nvigi::LogType::eError, "TTS ASquaredFlow param chaining failed");
             return -1;
         }
     }
@@ -777,27 +771,28 @@ nvigi::InferenceExecutionState TTSInferenceDataCallback(const nvigi::InferenceEx
     if (state == nvigi::kInferenceExecutionStateDone || state == nvigi::kInferenceExecutionStateDataPending) {
         auto slots = ctx->outputs;
         std::vector<int16_t> temp;
-        const nvigi::InferenceDataByteArray* outputAudioData{};
-        slots->findAndValidateSlot(nvigi::kTTSDataSlotOutputAudio, &outputAudioData);
+        // Chatterbox delivers audio as InferenceDataAudio (CpuData in ->audio), not a raw byte array.
+        const nvigi::InferenceDataAudio* outputAudioData{};
+        if (cbkCtx->conversationInitialized && slots &&
+            slots->findAndValidateSlot(nvigi::kTTSDataSlotGeneratedAudio, &outputAudioData) && outputAudioData) {
 
+            nvigi::CpuData* cpuBuffer = castTo<nvigi::CpuData>(outputAudioData->audio);
+            if (cpuBuffer && cpuBuffer->buffer && cpuBuffer->sizeInBytes > 0) {
+                const int16_t* samples = reinterpret_cast<const int16_t*>(cpuBuffer->buffer);
+                for (size_t i = 0; i < cpuBuffer->sizeInBytes / sizeof(int16_t); i++) {
+                    cbkCtx->ttsOutput.push_back(samples[i]);
+                    temp.push_back(samples[i]);
+                }
+                auto endTimeToFirstAudio = std::chrono::high_resolution_clock::now();
 
-        if (cbkCtx->conversationInitialized) {
-            nvigi::CpuData* cpuBuffer = castTo<nvigi::CpuData>(outputAudioData->bytes);
+                // First audio
+                if (temp.size() == cbkCtx->ttsOutput.size()) {
+                    auto timeToFirstAudio = std::chrono::duration_cast<std::chrono::milliseconds>(endTimeToFirstAudio - cbkCtx->startTimeToFirstAudio).count();
+                    loggingPrint(nvigi::LogType::eInfo, ("\nTime to first audio: " + std::to_string(timeToFirstAudio) + "ms\n").c_str());
+                }
 
-            for (int i = 0; i < cpuBuffer->sizeInBytes / 2; i++) {
-                int16_t value = reinterpret_cast<const int16_t*>(cpuBuffer->buffer)[i];
-                cbkCtx->ttsOutput.push_back(value);
-                temp.push_back(value);
+                cbkCtx->playAudioThreads.push(std::make_unique<std::thread>(std::thread(savePlayAudioData<int16_t>, temp, "", 24000, std::ref(cbkCtx->mtxPlayAudio), true, false)));
             }
-            auto endTimeToFirstAudio = std::chrono::high_resolution_clock::now();
-
-            // Fisrt audio
-            if (temp.size() == cbkCtx->ttsOutput.size()) {
-                auto timeToFirstAudio = std::chrono::duration_cast<std::chrono::milliseconds>(endTimeToFirstAudio - cbkCtx->startTimeToFirstAudio).count();
-                loggingPrint(nvigi::LogType::eInfo, ("\nTime to first audio: " + std::to_string(timeToFirstAudio) + "ms\n").c_str());
-            }
-
-            cbkCtx->playAudioThreads.push(std::make_unique<std::thread>(std::thread(savePlayAudioData<int16_t>, temp, "", 22050, std::ref(cbkCtx->mtxPlayAudio), true, false)));
         }
     }
     cbkCtx->ttsCallbackState.store(state);
@@ -968,7 +963,7 @@ int GPTInference(BasicCallbackCtx& cbkCtx, std::string& gptInputText)
 ///////////////////////////////////////
 //! Full-sequence inference
 
-int RunInference(bool& hasAudio, nvigi::InferenceDataAudioSTLHelper& audioData, const std::string targetPathSpectrogram, std::string& gptInputText, bool conversationInitialized)
+int RunInference(bool& hasAudio, nvigi::InferenceDataAudioSTLHelper& audioData, const std::string speakerJsonPath, std::string& gptInputText, bool conversationInitialized)
 {
     BasicCallbackCtx cbkCtx{};
     cbkCtx.conversationInitialized = conversationInitialized;
@@ -977,18 +972,19 @@ int RunInference(bool& hasAudio, nvigi::InferenceDataAudioSTLHelper& audioData, 
     cbkCtx.ttsInstance = nvigiCtx.tts;
 
     // TTS instance is created, We can set up the inference context since we need to run TTS while GPT is running.
-    nvigi::TTSASqFlowRuntimeParameters  runtime{};
+    // Chatterbox takes the speaker as a runtime parameter (speaker embedding JSON), not as an input slot.
+    nvigi::TTSChatterboxRuntimeParameters  runtime{};
+    runtime.modelType = nvigi::TTSChatterboxModelType::eTurbo;
+    runtime.speaker_json_path = speakerJsonPath.c_str();
     cbkCtx.ttsExecCtx.instance = nvigiCtx.tts;
     cbkCtx.ttsExecCtx.callback = &TTSInferenceDataCallback;
     cbkCtx.ttsExecCtx.callbackUserData = &cbkCtx;
     cbkCtx.ttsExecCtx.runtimeParameters = runtime;
-    nvigi::InferenceDataTextSTLHelper inputPathTargetSpectrogram(targetPathSpectrogram);
 
-    // Initialize data bugger with empty string
+    // Initialize data buffer with empty string
     std::string inputChunk = "";
     cbkCtx.dataTextTTS = nvigi::InferenceDataTextSTLHelper(inputChunk);
-    std::vector<nvigi::InferenceDataSlot> slots = { {nvigi::kTTSDataSlotInputText, cbkCtx.dataTextTTS},
-                                                    {nvigi::kTTSDataSlotInputTargetSpectrogramPath, inputPathTargetSpectrogram } };
+    std::vector<nvigi::InferenceDataSlot> slots = { {nvigi::kTTSDataSlotPrompt, cbkCtx.dataTextTTS} };
     nvigi::InferenceDataSlotArray inputs = { slots.size(), slots.data() };
     cbkCtx.ttsExecCtx.inputs = &inputs;
 
@@ -1040,8 +1036,7 @@ int main(int argc, char** argv)
     CommandLineParser parser;
     parser.add_command("s", "sdk", " sdk location, if none provided assuming exe location", "");
     parser.add_command("m", "models", " model repo location", "", true);
-    parser.add_command("", "targetPathSpectrogram", " target path of the spectrogram of the voice you want to clone", "", true);
-    parser.add_command("", "extendedPhonemeDict", " path to the extendend phonemes dictionary for ASqFlow TTS model", "", false);
+    parser.add_command("", "speaker", " path to the speaker embedding JSON of the voice you want to use", "", true);
     parser.add_command("a", "audio", " audio file location", "", false);
     parser.add_command("", "gpt", " gpt backend, 'cpu', 'cuda', 'vulkan', or 'cloud' (model GUID determines cloud endpoint)", "cuda");
     parser.add_command("", "gpt-guid", " gpt model guid in registry format", "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}");
@@ -1067,10 +1062,9 @@ int main(int argc, char** argv)
 
     // Mandatory so we know that they are provided
     std::string modelDir = parser.get("models");
-    std::string targetPathSpectrogram = parser.get("targetPathSpectrogram");
+    std::string speakerJsonPath = parser.get("speaker");
 
     // Defaults
-    auto extendedPhonemeDict = parser.get("extendedPhonemeDict");
     auto audioFile = parser.get("audio");
     size_t vramBudgetMB = (size_t)atoi(parser.get("vram").c_str());
 
@@ -1101,7 +1095,7 @@ int main(int argc, char** argv)
     {
         auto guidTTS = parser.get("tts-guid");
         auto ttsBackend = parser.get("tts");
-        if (InitTTS(modelDir, ttsBackend, extendedPhonemeDict, guidTTS, vramBudgetMB))
+        if (InitTTS(modelDir, ttsBackend, guidTTS, vramBudgetMB))
             return -1;
     }
 #endif
@@ -1120,7 +1114,7 @@ int main(int argc, char** argv)
 
         do
         {
-            if (RunInference(hasAudio, audioData, targetPathSpectrogram, gptInputText, conversationInitialized))
+            if (RunInference(hasAudio, audioData, speakerJsonPath, gptInputText, conversationInitialized))
                 return -1;
 
             conversationInitialized = true;

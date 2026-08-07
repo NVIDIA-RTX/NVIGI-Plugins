@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 group "samples/codeagentlua"
 
 -- Build Lua as a static library to be used by nvigi.codeagentlua
@@ -7,6 +10,13 @@ project "liblua"
 			kind "StaticLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "StaticLib"
+		filter {}
+	end
+-- NV_ARM64_END
 
     language "C"
     targetname "lua" -- produces lua.lib
@@ -62,6 +72,13 @@ project "nvigi.codeagentlua"
 			kind "ConsoleApp"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "ConsoleApp"
+		filter {}
+	end
+-- NV_ARM64_END
 
     targetdir (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")
     objdir    (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")

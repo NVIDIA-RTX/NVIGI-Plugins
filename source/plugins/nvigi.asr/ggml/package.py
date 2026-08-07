@@ -22,15 +22,29 @@ def get_components(externals):
     whispercpp_ext = [
         {"dep":"whispercpp", "target":"win-x64", "path":"external/whisper.cpp",
          "name":"whispercpp", "version":"98c55af_x64-windows", "host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+         {"dep":"whispercpp", "target":"win-arm64", "path":"external/whisper.cpp-arm64",
+         "name":"whispercpp", "version":"ec9fe46_arm64-windows","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
 
     whispercpp_d3d12_ext = [
         {"dep":"whispercpp-d3d12", "target":"win-x64", "path":"external/whisper.cpp-d3d12",
          "name":"whispercpp", "version":"98c55af_x64-windows_d3d12", "host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+        {"dep":"whispercpp-d3d12", "target":"win-arm64", "path":"external/whisper.cpp-d3d12-arm64",
+         # TODO the -2 is because the origin packaging somehow missed the debug components.  No change was made to the tree
+         "name":"whispercpp", "version":"ec9fe46_arm64-windows_d3d12","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
     
     nvapi_ext = [{"dep":"nvapi", "target":"win-x64", "path":"external/nvapi",
-                  "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"}]
+                  "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"},
+    # NV_ARM64_BEGIN
+        {"dep":"nvapi_arm64", "target":"win-arm64", "path":"external/nvapi-arm64", 
+                               "name":"nvapi_internal_x64_aarch64", "version":"580.87","host_platform":"windows-x86_64"}
+    # NV_ARM64_END
+                 ]
 
     components = {
         'asr.ggml.cpu': {

@@ -1,3 +1,6 @@
+:: SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+:: SPDX-License-Identifier: MIT
+
 @echo off
 setlocal enabledelayedexpansion
 set cfg=vs2022
@@ -20,6 +23,10 @@ IF NOT "%1"=="" (
         SET premake=No
     ) ELSE IF "%1"=="-x64" (
         SET platforms=--x64
+REM NV_ARM64_BEGIN
+    ) ELSE IF "%1"=="-arm64" (
+        SET platforms=--arm64
+REM NV_ARM64_END
     ) ELSE (
         REM Unrecognized switch, print error message and exit
         echo Error: Unrecognized switch: %1
@@ -40,7 +47,10 @@ IF "%cfg%"=="" (
 REM Pull the basic tools we need for the next steps
 call .\tools\packman\packman.cmd pull -p windows-x86_64 .\tools\project.tools.xml
 
-if exist .\scripts\setup_extra.bat call .\scripts\setup_extra.bat %platforms% %comps:"=%
+if exist .\scripts\setup_extra.bat (
+    call .\scripts\setup_extra.bat %platforms% %comps:"=%
+    if not "!errorlevel!"=="0" exit /b !errorlevel!
+)
 if exist project.xml call .\tools\packman\packman.cmd pull -p windows-x86_64 project.xml
 IF "%premake%"=="Yes" (
     echo Creating project files for %cfg%

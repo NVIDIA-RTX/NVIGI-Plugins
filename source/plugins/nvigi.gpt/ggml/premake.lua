@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 group "plugins/gpt"
 
 local external_dir_llamacpp = externaldir .. "llama.cpp"
@@ -8,6 +11,13 @@ project "nvigi.plugin.gpt.ggml.vk"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 		
 	pluginBasicSetup("gpt/ggml")
 
@@ -46,6 +56,26 @@ project "nvigi.plugin.gpt.ggml.vk"
 		}
 	filter{}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		includedirs {
+			externaldir.."llama.cpp-arm64/common", 
+			externaldir.."llama.cpp-arm64/ggml/include", 
+			externaldir.."llama.cpp-arm64/include",
+			externaldir.."llama.cpp-arm64/src",
+			external_dir_llamacpp .. "/tools/mtmd/", -- VLM
+			externaldir.."llama.cpp-arm64/tools/server/", -- Server API
+			externaldir.."vulkanSDK/include"
+		}
+		libdirs {
+			externaldir .."vulkanSDK/Lib-ARM64",
+			externaldir.."llama.cpp-arm64/vulkan/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 
@@ -55,7 +85,8 @@ project "nvigi.plugin.gpt.ggml.vk"
 	filter{}
 
 	links {
-		"common.lib",
+		"llama-common-base.lib",
+		"llama-common.lib",
 		"ggml.lib",
 		"llama.lib",
 		"llama-server-lib.lib",
@@ -71,6 +102,13 @@ project "nvigi.plugin.gpt.ggml.cuda"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 	pluginBasicSetup("gpt/ggml")
 
 	defines {
@@ -112,6 +150,28 @@ project "nvigi.plugin.gpt.ggml.cuda"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		includedirs {
+			externaldir .."cuda-arm64/include",
+			coresdkdir .. "source/utils/nvigi.ai",
+			ROOT .. "source/plugins/nvigi.gpt/ggml/",
+			externaldir.."llama.cpp-arm64/common", 
+			externaldir.."llama.cpp-arm64/ggml/include", 
+			externaldir.."llama.cpp-arm64/include",
+			externaldir.."llama.cpp-arm64/src",
+			externaldir.."llama.cpp-arm64/tools/mtmd/", -- VLM
+			externaldir.."llama.cpp-arm64/tools/server/", -- Server API
+		}
+		libdirs {
+			externaldir .."cuda-arm64//lib/arm64",
+			externaldir.."llama.cpp-arm64/cuda/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 
@@ -121,7 +181,8 @@ project "nvigi.plugin.gpt.ggml.cuda"
 
 	links {"cuda.lib", "cublas.lib"}
 	links {
-		"common.lib",
+		"llama-common-base.lib",
+		"llama-common.lib",
 		"ggml.lib",
 		"llama.lib",
 		"llama-server-lib.lib",
@@ -140,6 +201,13 @@ project "nvigi.plugin.gpt.ggml.cpu"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 
 	pluginBasicSetup("gpt/ggml")
 
@@ -174,6 +242,23 @@ project "nvigi.plugin.gpt.ggml.cpu"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		includedirs {
+			externaldir.."llama.cpp-arm64/common", 
+			externaldir.."llama.cpp-arm64/ggml/include", 
+			externaldir.."llama.cpp-arm64/include",
+			externaldir.."llama.cpp-arm64/src",
+			externaldir.."llama.cpp-arm64/tools/server/", -- Server API
+		}
+		libdirs {
+			externaldir.."llama.cpp-arm64/cpu/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 
@@ -182,7 +267,8 @@ project "nvigi.plugin.gpt.ggml.cpu"
 	filter{}
 
 	links {
-		"common.lib",
+		"llama-common-base.lib",
+		"llama-common.lib",
 		"ggml.lib",
 		"llama.lib",
 		"llama-server-lib.lib",

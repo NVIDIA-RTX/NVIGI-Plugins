@@ -24,6 +24,7 @@
 #include <nvigi_types.h>
 #include <nvigi_hwi_common.h>  // For SchedulingMode
 #include <nvigi_stl_helpers.h>  // For InferenceDataTextSTLHelper, InferenceDataAudioSTLHelper
+#include <nvigi_perf.h>         // For IPerformanceTelemetry / PerformanceEvent (GPTPerformanceData lives in nvigi_gpt.h)
 
 #include <d3d12.h>
 #include <dxgi.h>
@@ -38,7 +39,15 @@
 #include "cxx_wrappers/vulkan.hpp"
 
 // Needed to avoid pulling in whole of windows.h to use nvtx
+// NV_ARM64_BEGIN
+#if !defined(NVIGI_ARM64)
+// NV_ARM64_END
 #define MemoryBarrier __faststorefence
+// NV_ARM64_BEGIN
+#else
+#define MemoryBarrier() __dmb(_ARM64_BARRIER_SY)
+#endif
+// NV_ARM64_END
 
 #include "nvtx3/nvToolsExt.h"
 
@@ -113,6 +122,8 @@ struct NVIGIContext
         size_t m_vram;
         std::string m_backend;  // Backend string: "cuda", "d3d12", "vulkan", "cpu", "cloud"
         ModelStatus m_modelStatus;
+        // TTS (Chatterbox) only: model family selected at creation/runtime.
+        nvigi::TTSChatterboxModelType m_ttsModelType = nvigi::TTSChatterboxModelType::eTurbo;
     };
 
     // MODERNIZED: Use shared_ptr for clear ownership semantics and automatic cleanup
@@ -132,6 +143,7 @@ struct NVIGIContext
         // Model GUID to info maps (maps model GUIDs to a list of plugins that run it)
         std::map<std::string, std::vector<PluginModelInfoPtr>> m_pluginModelsMap{};
         PluginBackendChoices m_choices{};
+        std::atomic<bool> m_loading = false;
         std::atomic<bool> m_ready = false;
         std::atomic<bool> m_running = false;
         size_t m_vramBudget{};
@@ -176,6 +188,11 @@ public:
     void AppendTTSText(std::string text, bool done);
     void LaunchTTS(std::string prompt, bool final);
     void PollTTS();
+    // Dedicated TTS worker: runs the blocking (synchronous) generate() per chunk, in order.
+    // Mirrors the standalone sample, which avoids the chatterbox async-session lifecycle.
+    void StartTTSWorker();
+    void StopTTSWorker();
+    void TTSWorkerLoop();
 
     bool ModelsComboBox(const std::string& label, bool automatic,
         StageInfo& stage,
@@ -184,6 +201,7 @@ public:
     bool BuildOptionsUI();
     void BuildModelsStatusUI();
     void BuildChatUI();
+    void BuildGPTPerfUI();
     void BuildUI();
 
     static void PresentEnd(donut::app::DeviceManager& manager, uint32_t i);
@@ -255,7 +273,9 @@ public:
 
     // MODERNIZED: Simplified context for TTS - wrapper handles most complexity
     struct TTSInferenceContext {
-        std::string m_selectedTargetVoice = "03_M-Tom_Sawyer_15s";
+        std::string m_selectedTargetVoice = "";   // resolved to first available spk_emb JSON if empty/unknown
+        nvigi::TTSChatterboxModelType m_currentModelType = nvigi::TTSChatterboxModelType::eTurbo;
+        std::string m_selectedLanguage = "en";    // selected ISO language code for the multilingual model
         std::queue<std::unique_ptr<std::thread>> playAudioThreads;
         std::mutex mtxPlayAudio;
 
@@ -286,6 +306,7 @@ public:
     nvrhi::RefCountPtr<ID3D12CommandQueue> m_D3D12QueueCopy = nullptr;
     std::string m_appUtf8path = "";
     std::string m_shippedModelsPath = "";
+    std::string m_speakerEmbeddingsPath = ""; // explicit spk_emb dir (-pathToSpeakerEmbeddings); derived from models path if empty
     std::string m_modelASR;
     std::string m_LogFilename = "";
     std::string m_systemPromptGPT = "You are a helpful AI agent. Your goal is to provide information about queries.\
@@ -293,8 +314,20 @@ public:
         Avoid using specific words that are not part of the dictionary.\n"; 
     bool m_useCUDAInference = false;
 	TTSInferenceContext m_ttsInferenceCtx;
+	bool m_runningOnARM64 = false;
     bool m_useCiG = true;
 	bool m_skipLaunchLoading = false;
+
+    // GPT performance telemetry - populated by IPerformanceTelemetry callbacks
+    void AttachGPTTelemetry(nvigi::PluginID id);
+    void DetachGPTTelemetry();
+    nvigi::PluginID m_gptPerfPluginId{};
+    nvigi::IPerformanceTelemetry* m_gptPerfApi{};
+    nvigi::PerformanceCallbackHandle m_gptPerfHandle{};
+    std::mutex m_gptPerfMtx;
+    nvigi::GPTPerformanceData m_gptPerfLast{};
+    bool m_gptPerfHasSample{false};
+    static void OnGPTPerfEvent(const nvigi::PerformanceEvent* ev, void* userData);
 
     int m_adapter = -1;
     
@@ -320,6 +353,13 @@ public:
     std::string m_asrPartialText = "";
 	std::queue<std::tuple<std::string,bool>> m_ttsTexts;
     bool m_ttsInputDone = false;
+
+    // TTS worker thread + its queue synchronization. The render thread enqueues chunks
+    // (LaunchTTS) and the worker drains them with blocking generate() calls.
+    std::mutex m_ttsQueueMtx;
+    std::condition_variable m_ttsQueueCv;
+    std::unique_ptr<std::thread> m_ttsWorker;
+    std::atomic<bool> m_ttsWorkerStop{ false };
 
     std::string m_ttsInput;
 
@@ -350,7 +390,6 @@ public:
     uint32_t m_schedulingMode = nvigi::SchedulingMode::kPrioritizeCompute;
 
 	SimpleTimer m_asrTimer;
-    SimpleTimer m_gptFirstTokenTimer;
     SimpleTimer m_ttsFirstAudioTimer;
 
     // nvtxRangeStart/End (not scoped_range): begin/end split across send vs poll callbacks.

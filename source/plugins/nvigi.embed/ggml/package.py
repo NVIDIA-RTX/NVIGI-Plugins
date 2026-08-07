@@ -12,12 +12,16 @@ def get_components(externals):
     Args:
         externals: dict of external package definitions from main package.py (includes DEFAULT_COMPONENT_PLATFORMS, ALL_PLATFORMS).
     """
-    supported_platforms = externals['DEFAULT_COMPONENT_PLATFORMS']
+    supported_platforms = externals['ALL_PLATFORMS']
 
     # Packman rows for this plugin family (x64).
     llamacpp_ext = [
         {"dep":"llamacpp", "target":"win-x64", "path":"external/llama.cpp",
-         "name":"llamacpp", "version":"f5d4e5e_x64-windows", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"2ce8341_x64-windows", "host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+        {"dep":"llamacpp", "target":"win-arm64", "path":"external/llama.cpp-arm64",
+         "name":"llamacpp", "version":"eb89b25_arm64-windows","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
     
     components = {

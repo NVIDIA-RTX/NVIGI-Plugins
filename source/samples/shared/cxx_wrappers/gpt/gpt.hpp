@@ -438,6 +438,8 @@ struct ModelConfig {
     bool flash_attention{ true };
     std::string_view cache_type{ "fp16" };
 
+    std::string_view llama_args{};
+
     ModelConfig& set_context_size(int32_t size) {
         context_size = size;
         return *this;
@@ -490,6 +492,7 @@ public:
         static inline IGeneralPurposeTransformer* igpt{nullptr};
         static inline IPolledInferenceInterface* ipolled{nullptr};
         static inline IGPTSessionState* iSessionState{nullptr};
+        static inline IGPTReranker* iReranker{nullptr};
         static inline std::mutex mutex;
         static inline int reference_count{0};
         static inline std::string current_backend;
@@ -592,6 +595,13 @@ public:
                     loader, plugin_path.empty() ? nullptr : plugin_path.data()
                 );
 
+                // Reranker (LlamaCPP reranking models) - optional, only GGML backend provides it
+                (void)nvigiGetInterfaceDynamic(
+                    instance->impl_->plugin_id,
+                    &InterfaceManager::iReranker,
+                    loader, plugin_path.empty() ? nullptr : plugin_path.data()
+                );
+
                 InterfaceManager::current_backend = std::string(config.backend);
             }
             
@@ -631,6 +641,13 @@ public:
         params.flashAttention = config.flash_attention;
         params.cacheTypeK = static_cast<int32_t>(cache_type);
         params.cacheTypeV = static_cast<int32_t>(cache_type);
+
+        // Explicitly copy to a local, null-terminated variable
+        std::string llama_args_func_scope{ config.llama_args };
+        if (!llama_args_func_scope.empty())
+        {
+            params.llamaArgsJsonCStr = llama_args_func_scope.c_str();
+        }
         
         // Set cloud parameters
         if (config.backend == "cloud") {
@@ -699,14 +716,18 @@ public:
                 if (InterfaceManager::iSessionState) {
                     instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::iSessionState);
                 }
+                if (InterfaceManager::iReranker) {
+                    instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::iReranker);
+                }
                 InterfaceManager::igpt = nullptr;
                 InterfaceManager::ipolled = nullptr;
                 InterfaceManager::iSessionState = nullptr;
+                InterfaceManager::iReranker = nullptr;
                 InterfaceManager::current_backend.clear();
             }
             return std::unexpected(Error("Failed to create inference instance"));
         }
-        
+
         return instance;
     }
 
@@ -726,9 +747,13 @@ public:
                 if (InterfaceManager::iSessionState) {
                     impl_->unloader(impl_->plugin_id, InterfaceManager::iSessionState);
                 }
+                if (InterfaceManager::iReranker) {
+                    impl_->unloader(impl_->plugin_id, InterfaceManager::iReranker);
+                }
                 InterfaceManager::igpt = nullptr;
                 InterfaceManager::ipolled = nullptr;
                 InterfaceManager::iSessionState = nullptr;
+                InterfaceManager::iReranker = nullptr;
                 InterfaceManager::current_backend.clear();
             }
         }
@@ -802,6 +827,52 @@ public:
             return false;
         }
         return iface->seq_set_data(impl_->instance, buffer, buffer_size, n_past);
+    }
+
+    //! True if this instance was loaded with a reranking model (pooling_type == LLAMA_POOLING_TYPE_RANK).
+    //! Requires both the GGML backend (which provides the IGPTReranker interface) and a model whose
+    //! nvigi.model.config.json sets "reranker": true.
+    bool has_reranker() const {
+        return InterfaceManager::iReranker != nullptr
+            && InterfaceManager::iReranker->rerank != nullptr
+            && InterfaceManager::iReranker->is_reranker_model != nullptr
+            && InterfaceManager::iReranker->is_reranker_model(impl_->instance);
+    }
+
+    //! Compute relevance scores for documents against a query. Higher score = more relevant.
+    //! @param query   The query to score documents against.
+    //! @param docs    Documents to score, evaluated in caller order.
+    //! @param top_n   If > 0, score only the top_n highest-ranked documents. Entries not in the
+    //!                top_n result set are returned as -infinity so the caller can distinguish
+    //!                "not scored" from a real low score. 0 = score every document.
+    //! @return Vector of size docs.size(), one entry per document at its original index. Returns
+    //!         nullopt if reranker not supported / empty inputs / error.
+    std::optional<std::vector<float>> rerank(const std::string& query, const std::vector<std::string>& docs, size_t top_n = 0) {
+        if (!has_reranker() || !impl_->instance || query.empty() || docs.empty())
+        {
+            return std::nullopt;
+        }
+        auto* iface = InterfaceManager::iReranker;
+        if (!iface->rerank)
+        {
+            return std::nullopt;
+        }
+
+        std::vector<const char*> doc_ptrs;
+        doc_ptrs.reserve(docs.size());
+        for (const auto& d : docs) {
+            doc_ptrs.push_back(d.c_str());
+        }
+
+        std::vector<float> scores(docs.size(), 0.0f);
+        size_t n = iface->rerank(impl_->instance, query.c_str(),
+            doc_ptrs.data(), doc_ptrs.size(), top_n, scores.data());
+        const size_t expected = (top_n > 0 && top_n < docs.size()) ? top_n : docs.size();
+        if (n != expected)
+        {
+            return std::nullopt;
+        }
+        return scores;
     }
 
     Result generate(

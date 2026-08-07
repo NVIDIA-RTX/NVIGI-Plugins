@@ -13,7 +13,10 @@
 
 #include <future>
 #include <atomic>
+#include <limits>
+#include <chrono>
 #include <mutex>
+#include <utility>
 
 #include "source/core/nvigi.api/nvigi.h"
 #include "source/core/nvigi.api/nvigi_io.h"
@@ -28,6 +31,8 @@
 #include "source/utils/nvigi.ai/nvigi_stl_helpers.h"
 #include "source/utils/nvigi.poll/poll.h"
 #include "source/plugins/nvigi.gpt/nvigi_gpt.h"
+#include "source/shared/nvigi_perf.h"
+#include "source/shared/perf_telemetry_host.h"
 #include "_artifacts/gitVersion.h"
 #include "nvtx3/nvtx3.hpp"
 
@@ -62,10 +67,27 @@ using PFun_commandListAction = void(ID3D12CommandList* pCommandList, int action)
 #include <llama.h>
 #include <llama_server.h>
 
+
 namespace nvigi
 {
 namespace gpt
 {
+
+static void reportStats(double sampleMs, uint64_t sampleRuns, double promptMs, uint64_t promptTokens, double evalMs, uint64_t evalRuns);
+static double elapsedMilliseconds(std::chrono::steady_clock::time_point begin, std::chrono::steady_clock::time_point end);
+
+static std::string dumpJsonWithUtf8Fallback(const json& value, const char* context)
+{
+    try
+    {
+        return value.dump();
+    }
+    catch (const json::type_error& e)
+    {
+        NVIGI_LOG_WARN("Invalid UTF-8 while serializing %s; replacing malformed sequences: %s", context, e.what());
+        return value.dump(-1, ' ', false, json::error_handler_t::replace);
+    }
+}
 
 static void llamaLogCallback(ggml_log_level level, const char* text, void* user_data)
 {
@@ -251,6 +273,12 @@ struct InferenceContext
     
     // Track the number of tokens for the system prompt (for context truncation)
     int systemPromptTokens{0};
+    int promptTokensForCurrentRequest{0};
+    double promptMillisecondsForCurrentRequest{0.0};
+
+    // Some Jinja templates cannot render a system-only message. If that cache
+    // attempt fails, hold it for a user/image turn that can render the full shape.
+    std::string pendingSystemPrompt;
     
     // VLM (Vision Language Model) support
     bool hasMultimodal{false};
@@ -273,6 +301,35 @@ struct InferenceContext
     // Constructor that initializes cudaContext with params (required for CUDA builds)
     InferenceContext(const nvigi::NVIGIParameter* params) : cudaContext(params) {}
 };
+
+static void reportStats(double sampleMs, uint64_t sampleRuns, double promptMs, uint64_t promptTokens, double evalMs, uint64_t evalRuns)
+{
+    const auto sampleTokensPerSecond = sampleMs > 0.0 ? 1000.0 * double(sampleRuns) / sampleMs : 0.0;
+    const auto promptTokensPerSecond = promptMs > 0.0 ? 1000.0 * double(promptTokens) / promptMs : 0.0;
+    const auto evalTokensPerSecond = evalMs > 0.0 ? 1000.0 * double(evalRuns) / evalMs : 0.0;
+
+    NVIGI_LOG_INFO("timings:sample %.2f ms / %llu runs (%.2f ms/token, %.2f tokens/second)",
+        sampleMs,
+        sampleRuns,
+        sampleRuns > 0 ? sampleMs / double(sampleRuns) : 0.0,
+        sampleTokensPerSecond);
+    NVIGI_LOG_INFO("timings:prompt %.2f ms / %llu tokens (%.2f ms/token, %.2f tokens/second)",
+        promptMs,
+        promptTokens,
+        promptTokens > 0 ? promptMs / double(promptTokens) : 0.0,
+        promptTokensPerSecond);
+    NVIGI_LOG_INFO("timings:eval   %.2f ms / %llu runs (%.2f ms/token, %.2f tokens/second)",
+        evalMs,
+        evalRuns,
+        evalRuns > 0 ? evalMs / double(evalRuns) : 0.0,
+        evalTokensPerSecond);
+    NVIGI_LOG_INFO("timings:total  %.2fms", sampleMs + promptMs + evalMs);
+}
+
+static double elapsedMilliseconds(std::chrono::steady_clock::time_point begin, std::chrono::steady_clock::time_point end)
+{
+    return std::chrono::duration<double, std::milli>(end - begin).count();
+}
 
 //=============================================================================
 // CUDA Scope Callbacks (for server thread context management)
@@ -354,6 +411,9 @@ struct GPTContext
     IGeneralPurposeTransformer api{};
     IPolledInferenceInterface polledApi{};
     IGPTSessionState sessionStateApi{};
+    nvigi::IPerformanceTelemetry perfApi{};
+    nvigi::PerfTelemetryHost perfHost{};
+    IGPTReranker rerankerApi{};
 
     // Caps and requirements
     ai::CommonCapsData capsData;
@@ -441,18 +501,69 @@ struct StreamContext
     std::string accumulatedContent;
     bool userCancelled;      // True only if user explicitly cancelled
     bool completedNormally;  // True when stream ended due to finish_reason or [DONE]
-    
+
     // Token rate limiting (optional, driven by GPTRuntimeParameters)
     float frameTimeMs{0.0f};
     int32_t targetTokensPerSecond{-1};
     int32_t totalTokensAtFrameStart{0};
+    int32_t tokensPredictedTotal{0};
     std::chrono::steady_clock::time_point frameStartTime;
     bool rateLimitActive{false};
+
+    // Performance telemetry tracking
+    int32_t lastTokensPredicted{0};                                  // last tokens_predicted reported by server
+    int64_t firstTokenNs{0};                                         // steady_clock ns at first non-empty content; 0 = not yet observed
 };
 
 //=============================================================================
 // Session-based Request Functions
 //=============================================================================
+
+// Extract tokens_predicted from a server JSON response (best-effort).
+// Returns 0 if the field is missing or the response isn't JSON.
+int extractTokensPredictedFromResponse(const std::string& response)
+{
+    try
+    {
+        json responseJson = json::parse(response);
+        if (responseJson.contains("tokens_predicted") && responseJson["tokens_predicted"].is_number_integer())
+        {
+            return responseJson["tokens_predicted"].get<int>();
+        }
+        if (responseJson.contains("usage") && responseJson["usage"].contains("completion_tokens") &&
+            responseJson["usage"]["completion_tokens"].is_number_integer())
+        {
+            return responseJson["usage"]["completion_tokens"].get<int>();
+        }
+    }
+    catch (const std::exception& e)
+    {
+        NVIGI_LOG_WARN("Failed to parse 'tokens_predicted' from server response: %s", e.what());
+    }
+    return 0;
+}
+
+// Extract deferred-prefill time (ms) reported by session_generate. This is prompt forward-pass work
+// (the trailing sub-n_batch batch deferred by add_messages/add_raw_text) that llama.cpp decodes inside
+// session_generate, before the token loop. We move it from decodeTimeMs into prefillTimeMs so the
+// prefill/decode split reflects where the compute actually happened. Returns 0 if the field is absent
+// (older server, error/cancel response), which yields no reallocation.
+float extractDeferredPrefillMs(const std::string& response)
+{
+    try
+    {
+        json responseJson = json::parse(response);
+        if (responseJson.contains("deferred_prefill_ms") && responseJson["deferred_prefill_ms"].is_number())
+        {
+            return responseJson["deferred_prefill_ms"].get<float>();
+        }
+    }
+    catch (const std::exception& e)
+    {
+        NVIGI_LOG_WARN("Failed to parse 'deferred_prefill_ms' from server response: %s", e.what());
+    }
+    return 0.0f;
+}
 
 // Extract text content from server JSON response
 // The server may return JSON like {"content": "text"} or just plain text
@@ -655,25 +766,36 @@ bool sessionStreamCallback(const char* token, void* userdata)
         {
             tokensPredicted = tokensPredicted * 10 + (sv[p] - '0');
         }
+        ctx->tokensPredictedTotal = tokensPredicted;
     }
     
     if (!contentDelta.empty())
     {
+        if (ctx->firstTokenNs == 0)
+        {
+            ctx->firstTokenNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
         ctx->accumulatedContent += contentDelta;
     }
-    
+
+    if (tokensPredicted > ctx->lastTokensPredicted)
+    {
+        ctx->lastTokensPredicted = tokensPredicted;
+    }
+
     if (isStop)
     {
         // Signal completion - content was already delivered incrementally via DataPending callbacks
-        deliverResponse("", "", ctx->execCtx, ctx->instance, 
+        deliverResponse("", "", ctx->execCtx, ctx->instance,
                        nvigi::kInferenceExecutionStateDone);
         ctx->completedNormally = true;
         return false;
     }
-    
+
     if (!contentDelta.empty())
     {
-        deliverResponse(contentDelta, "", ctx->execCtx, ctx->instance, 
+        deliverResponse(contentDelta, "", ctx->execCtx, ctx->instance,
                        nvigi::kInferenceExecutionStateDataPending);
     }
     
@@ -767,16 +889,48 @@ json buildFullParamsJson(
     return p;
 }
 
+// Per-evaluate telemetry measured in ggmlEvaluate (the setup + prefill phases) and handed to
+// sendSessionRequest so the final report covers the whole call. Field meanings mirror GPTPerformanceData.
+struct EvalPerfInfo {
+    float contextStallMs{};
+    float prefillTimeMs{};
+    uint64_t qpcStartTicks{};
+    uint32_t reusedPrefixTokens{};
+    uint32_t totalPromptTokens{};
+    size_t promptByteSize{};
+    int64_t evalStartNs{};
+};
+
+// Wrap a GPTPerformanceData payload in a PerformanceEvent and dispatch it to any registered
+// IPerformanceTelemetry callback. Emitted for every model run: the user-facing generate path
+// ("gpt.evaluate") and implicit prompt-only submissions that cache a prompt without generating
+// ("gpt.evaluate.prompt", where some prompt tokens may be forward-passed now and some deferred).
+void emitGptPerf(const nvigi::InferenceInstance* instance, const char* eventName, nvigi::GPTPerformanceData& gpd)
+{
+    auto& ctx = (*gpt::getContext());
+    nvigi::PerformanceEvent ev{};
+    nvigi::PerfTelemetryHost::fillTimestamps(ev);
+    ev.pluginId = ctx.feature;
+    ev.instanceHandle = instance;
+    ev.eventKind = static_cast<uint32_t>(nvigi::PerformanceEventKind::eIntervalReport);
+    ev.eventName = eventName;
+    ev.chain(gpd);
+    ctx.perfHost.emit(ev);
+}
+
 nvigi::Result sendSessionRequest(
     nvigi::gpt::InferenceContext* instance,
     nvigi::InferenceExecutionContext* execCtx,
     bool async,
+    const EvalPerfInfo& perf,
     const std::string& customJsonStr = "")
 {
     nvtx3::scoped_range r{"ggmlEvaluate sendSessionRequest"};
+    // Decode-phase start. Setup + prefill already happened in ggmlEvaluate and are carried in `perf`.
+    const auto perfStart = std::chrono::steady_clock::now();
     auto runtime = findStruct<GPTRuntimeParameters>(execCtx->runtimeParameters);
     auto sampler = findStruct<GPTSamplerParameters>(execCtx->runtimeParameters);
-    
+
     json genParams = buildFullParamsJson(runtime, sampler, instance->maxTokens, instance->inChatMode);
     
     // Merge custom JSON parameters if provided via kGPTDataSlotJSON input slot.
@@ -803,7 +957,7 @@ nvigi::Result sendSessionRequest(
         }
     }
     
-    std::string paramsStr = genParams.dump();
+    std::string paramsStr = nvigi::gpt::dumpJsonWithUtf8Fallback(genParams, "generation parameters");
     
     // Token rate limiting: when both frameTimeMs and targetTokensPerSecond are set,
     // we limit how many tokens are produced per frame period. This is useful for real-time
@@ -816,6 +970,8 @@ nvigi::Result sendSessionRequest(
         targetTPS = runtime->targetTokensPerSecond;
     }
     bool rateLimitActive = (frameTimeMs > 0.0f && targetTPS > 0);
+    const auto promptMs = instance->promptMillisecondsForCurrentRequest;
+    const auto promptTokens = uint64_t(std::max(0, instance->promptTokensForCurrentRequest));
     
     if (rateLimitActive && !async)
     {
@@ -824,18 +980,34 @@ nvigi::Result sendSessionRequest(
         int tokensPerFrame = std::max(1, static_cast<int>(targetTPS * (frameTimeMs / 1000.0f)));
         int currentPredict = genParams.contains("n_predict") ? genParams["n_predict"].get<int>() : instance->maxTokens;
         genParams["n_predict"] = std::min(currentPredict, tokensPerFrame);
-        paramsStr = genParams.dump();
+        paramsStr = nvigi::gpt::dumpJsonWithUtf8Fallback(genParams, "rate-limited generation parameters");
         NVIGI_LOG_VERBOSE("Rate limiting (blocking): %d tokens/frame (%.1f ms frame, %d TPS)", 
             tokensPerFrame, frameTimeMs, targetTPS);
     }
     
+    // Captured for the perf emit below. Filled by either branch.
+    int telemetryOutputTokens = 0;
+    float telemetryTimeToFirstTokenMs = 0.0f;
+    // Prefill work that llama.cpp deferred into session_generate (see extractDeferredPrefillMs). Moved
+    // from decodeTimeMs to prefillTimeMs in the emit block so the split reflects the real compute phase.
+    float deferredPrefillMs = 0.0f;
+    nvigi::Result rc = kResultOk;
+
+    // Snapshot what the post-generate emit needs while execCtx is still alive: once the async worker
+    // delivers Done the host may free execCtx (and the runtime it points into) before we reach the emit.
+    nvigi::InferenceInstance* const pubInstance = execCtx->instance;
+    const uint32_t runtimeTokensToPredict = (runtime && runtime->tokensToPredict > 0)
+        ? static_cast<uint32_t>(runtime->tokensToPredict) : 0u;
+
     if (async)
     {
         // Streaming generation
         StreamContext ctx = {execCtx, instance, "", false, false,
                             frameTimeMs, targetTPS, 0,
+                            0,
                             std::chrono::steady_clock::now(), rateLimitActive};
-        
+        const auto generationBegin = std::chrono::steady_clock::now();
+
         char* response = llama_server_session_generate(
             instance->serverHandle,
             instance->sessionId,
@@ -843,29 +1015,45 @@ nvigi::Result sendSessionRequest(
             sessionStreamCallback,
             &ctx
         );
-        
+        const auto generationMs = gpt::elapsedMilliseconds(generationBegin, std::chrono::steady_clock::now());
+
         if (response)
         {
             // Non-streaming response (callback wasn't used or returned final result)
             std::string jsonResponse(response);
             llama_server_free_response(response);
-            
+
             if (!ctx.completedNormally && !ctx.userCancelled)
             {
                 // Extract text content from JSON response
                 std::string content = extractContentFromResponse(jsonResponse);
                 deliverResponse(content, jsonResponse, execCtx, instance, nvigi::kInferenceExecutionStateDone);
             }
+
+            if (ctx.lastTokensPredicted == 0)
+            {
+                ctx.lastTokensPredicted = extractTokensPredictedFromResponse(jsonResponse);
+            }
+
+            deferredPrefillMs = extractDeferredPrefillMs(jsonResponse);
         }
         else if (!ctx.completedNormally && !ctx.userCancelled)
         {
             NVIGI_LOG_ERROR("Session generate failed");
-            return kResultInvalidState;
+            rc = kResultInvalidState;
         }
+
+        telemetryOutputTokens = ctx.lastTokensPredicted;
+        if (ctx.firstTokenNs != 0)
+        {
+            telemetryTimeToFirstTokenMs = (ctx.firstTokenNs - perf.evalStartNs) / 1.0e6f;
+        }
+        gpt::reportStats(0.0, uint64_t(ctx.tokensPredictedTotal), promptMs, promptTokens, generationMs, uint64_t(ctx.tokensPredictedTotal));
     }
     else
     {
         // Blocking generation (no streaming callback)
+        const auto generationBegin = std::chrono::steady_clock::now();
         char* response = llama_server_session_generate(
             instance->serverHandle,
             instance->sessionId,
@@ -873,22 +1061,58 @@ nvigi::Result sendSessionRequest(
             nullptr,
             nullptr
         );
-        
+        const auto generationMs = gpt::elapsedMilliseconds(generationBegin, std::chrono::steady_clock::now());
+
         if (!response)
         {
             NVIGI_LOG_ERROR("Session generate failed - null response");
-            return kResultInvalidState;
+            rc = kResultInvalidState;
         }
-        
-        std::string jsonResponse(response);
-        llama_server_free_response(response);
-        
-        // Extract text content from JSON response
-        std::string content = extractContentFromResponse(jsonResponse);
-        return deliverResponse(content, jsonResponse, execCtx, instance, nvigi::kInferenceExecutionStateDone);
+        else
+        {
+            std::string jsonResponse(response);
+            llama_server_free_response(response);
+
+            telemetryOutputTokens = extractTokensPredictedFromResponse(jsonResponse);
+            deferredPrefillMs = extractDeferredPrefillMs(jsonResponse);
+
+            // Extract text content from JSON response
+            std::string content = extractContentFromResponse(jsonResponse);
+            rc = deliverResponse(content, jsonResponse, execCtx, instance, nvigi::kInferenceExecutionStateDone);
+            
+            gpt::reportStats(0.0, uint64_t(telemetryOutputTokens), promptMs, promptTokens, generationMs, uint64_t(telemetryOutputTokens));
+        }
     }
-    
-    return kResultOk;
+
+    // Emit a per-call performance report only on success. Vendor-neutral, ABI-stable; any registered
+    // IPerformanceTelemetry callback (in-app HUD, external profiler, etc.) consumes this.
+    if (rc == kResultOk)
+    {
+        const auto perfEnd = std::chrono::steady_clock::now();
+        const float decodeMs = std::chrono::duration<float, std::milli>(perfEnd - perfStart).count();
+
+        nvigi::GPTPerformanceData gpd{};
+        gpd.contextStallMs = perf.contextStallMs;
+        // Reattribute deferred prefill: session_generate decoded the deferred prompt tail before the
+        // token loop, so that time landed in decodeMs (perfEnd - perfStart). Move it back to prefill.
+        gpd.prefillTimeMs = perf.prefillTimeMs + deferredPrefillMs;
+        gpd.decodeTimeMs = std::max(0.0f, decodeMs - deferredPrefillMs);
+        const int64_t perfEndNs = std::chrono::duration_cast<std::chrono::nanoseconds>(perfEnd.time_since_epoch()).count();
+        gpd.totalTimeMs = (perfEndNs - perf.evalStartNs) / 1.0e6f;
+        gpd.timeToFirstTokenMs = telemetryTimeToFirstTokenMs;
+        gpd.promptByteSize = static_cast<uint32_t>(perf.promptByteSize);
+        gpd.inputTokens = perf.totalPromptTokens;
+        gpd.cachedTokens = perf.reusedPrefixTokens;
+        gpd.outputTokens = static_cast<uint32_t>(std::max(0, telemetryOutputTokens));
+        // genParams reflects the kGPTDataSlotJSON override(merge_patch above) and the blocking rate-limit cap
+        gpd.tokensToPredict = (genParams.contains("n_predict") && genParams["n_predict"].is_number_integer())
+            ? static_cast<uint32_t>(std::max(0, genParams["n_predict"].get<int>()))
+            : (runtimeTokensToPredict > 0 ? runtimeTokensToPredict : static_cast<uint32_t>(instance->maxTokens));
+        gpd.qpcStartTicks = perf.qpcStartTicks;
+        emitGptPerf(pubInstance, "gpt.evaluate", gpd);
+    }
+
+    return rc;
 }
 
 //=============================================================================
@@ -900,8 +1124,10 @@ nvigi::Result ggmlDestroyInstance(const nvigi::InferenceInstance* instance)
     nvtx3::scoped_range r{ "ggmlDestroyInstance" };
     if (instance)
     {
+        auto& ctx = (*gpt::getContext());
+
         auto gptInstance = static_cast<nvigi::gpt::InferenceContext*>(instance->data);
-        
+
         // Cancel any running async job first
         gptInstance->cancelled.store(true);
         
@@ -935,14 +1161,19 @@ nvigi::Result ggmlDestroyInstance(const nvigi::InferenceInstance* instance)
             
             if (iterations >= maxIterations)
             {
-                // If we get here, something is seriously wrong. The server's 
+                // If we get here, something is seriously wrong. The server's
                 // recv_with_timeout will call std::terminate() if we try to stop
                 // the server while a streaming request is in progress.
                 NVIGI_LOG_ERROR("Async job failed to complete within timeout - server may be stuck");
                 // We still need to try to clean up, but this may crash
             }
         }
-        
+
+        // Emit "destroyed" only after the async worker has been cancelled and joined above.
+        // Emitting earlier would let a late gpt.evaluate from the still-running worker arrive
+        // after eInstanceDestroyed for the same handle (out-of-order telemetry).
+        ctx.perfHost.emit(nvigi::PerformanceEventKind::eInstanceDestroyed, instance, ctx.feature, "gpt.destroyInstance");
+
         // Destroy the session first
         if (gptInstance->sessionId >= 0 && gptInstance->serverHandle)
         {
@@ -1046,9 +1277,13 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
             
             for (const auto& file : files)
             {
-                if (endsWith(file, weightsSuffix))
+                // Skip empty suffixes: endsWith("", anything) returns true (zero-length compare),
+                // so without this guard a config that sets only one of weights/mmproj_weights would
+                // assign every file to the missing one — e.g. a non-VLM model with just "weights"
+                // would end up with mmprojPath populated, falsely triggering multimodal mode below.
+                if (!weightsSuffix.empty() && endsWith(file, weightsSuffix))
                     modelPath = file;
-                if (endsWith(file, mmprojSuffix))
+                if (!mmprojSuffix.empty() && endsWith(file, mmprojSuffix))
                     mmprojPath = file;
             }
             
@@ -1091,9 +1326,22 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
         {"n_threads_batch", n_threads},
         {"seed", creationParams->seed == -1 ? (uint32_t)time(nullptr) : (uint32_t)creationParams->seed},
         {"n_predict", creationParams->maxNumTokensToPredict},
-        {"log_callback", reinterpret_cast<uint64_t>(llamaLogCallback)},
+        {"log_callback", reinterpret_cast<uint64_t>(llamaLogCallback)}
     };
-    
+
+    if (creationParams->getVersion() >= 4 && creationParams->llamaArgsJsonCStr != nullptr && creationParams->llamaArgsJsonCStr[0] != '\0')
+    {
+        try
+        {
+            json llamaArgs = json::parse(creationParams->llamaArgsJsonCStr);
+            serverParams["llama_args"] = llamaArgs;
+        }
+        catch (const nlohmann::json::parse_error& e)
+        {
+            NVIGI_LOG_WARN("Failed to parse llamaArgsJsonCStr as a JSON string: %s", e.what());
+        }
+    }
+
     // VLM: Pass multimodal projector path to server if available
     if (!mmprojPath.empty())
     {
@@ -1162,6 +1410,17 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
         }
     }
     
+    // Enable reranking mode when the model config sets "reranker": true. Forces embedding mode
+    // and pooling_type=LLAMA_POOLING_TYPE_RANK on the llama.cpp server side, which is required
+    // for llama_server_rerank to succeed. The flag lives on the model card (nvigi.model.config.json)
+    // rather than on GPTCreationParameters so callers don't need to know which models are rerankers.
+    const bool is_reranker = instanceData->modelInfo.value("reranker", false);
+    if (is_reranker)
+    {
+        serverParams["embedding"] = true;
+        serverParams["reranking"] = true;
+    }
+
     // Add LoRA adapters if specified (v3+)
     if (creationParams->getVersion() >= 3 && creationParams->numLoras > 0 && creationParams->loraNames)
     {
@@ -1252,19 +1511,7 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
         }
     }
     
-    // Fall back to ChatML if no template was found from model config or user
-    // Older model JSON configs may not include chat_template and the GGUF may not have one embedded
-    if (chatTemplate.empty())
-    {
-        chatTemplate =
-            "{% for message in messages %}"
-            "{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}"
-            "{% endfor %}"
-            "{% if add_generation_prompt %}"
-            "{{'<|im_start|>assistant\n'}}"
-            "{% endif %}";
-        NVIGI_LOG_VERBOSE("No chat template in model config or user params, using ChatML default");
-    }
+
     
     // Apply template settings to server params
     serverParams["use_jinja"] = useJinja;
@@ -1490,7 +1737,7 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
     NVIGI_LOG_VERBOSE("# batch %d", creationParams->batchSize);
 
     // Initialize the server
-    std::string paramsStr = serverParams.dump();
+    std::string paramsStr = nvigi::gpt::dumpJsonWithUtf8Fallback(serverParams, "server parameters");
     NVIGI_LOG_VERBOSE("Server params: %s", paramsStr.c_str());
     
     instanceData->serverHandle = llama_server_init(paramsStr.c_str());
@@ -1515,17 +1762,28 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
     
     NVIGI_LOG_INFO("Server started successfully for model '%s'", modelPath.c_str());
     
-    // Create a stateful session for this instance
-    instanceData->sessionId = llama_server_session_create(instanceData->serverHandle);
-    if (instanceData->sessionId < 0)
+    // Reranker mode is stateless and has no chat/generation slot, so skip session creation.
+    // llama_server_rerank() is invoked directly without a session_id. The IGeneralPurposeTransformer
+    // generate path is not applicable to reranker instances; only IGPTReranker::rerank() is.
+    if (is_reranker)
     {
-        NVIGI_LOG_ERROR("Failed to create session");
-        llama_server_free(instanceData->serverHandle);
-        delete instanceData;
-        return kResultInvalidState;
+        instanceData->sessionId = -1;
+        NVIGI_LOG_VERBOSE("Reranker mode: skipping session creation");
     }
-    
-    NVIGI_LOG_VERBOSE("Created session %d", instanceData->sessionId);
+    else
+    {
+        // Create a stateful session for this instance
+        instanceData->sessionId = llama_server_session_create(instanceData->serverHandle);
+        if (instanceData->sessionId < 0)
+        {
+            NVIGI_LOG_ERROR("Failed to create session");
+            llama_server_free(instanceData->serverHandle);
+            delete instanceData;
+            return kResultInvalidState;
+        }
+
+        NVIGI_LOG_VERBOSE("Created session %d", instanceData->sessionId);
+    }
 
 #if GGML_USE_CUBLAS
     // We ask llama for all the cuda_streams it is going to use and 
@@ -1566,6 +1824,8 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
     instance->cancelAsyncEvaluation = gpt::cancelAsyncEvaluation;
 
     *_instance = instance;
+
+    ctx.perfHost.emit(nvigi::PerformanceEventKind::eInstanceCreated, instance, ctx.feature, "gpt.createInstance");
 
     return kResultOk;
 }
@@ -1620,6 +1880,8 @@ nvigi::Result ggmlGetCapsAndRequirements(nvigi::NVIGIParameter** _info, const nv
 nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async)
 {
     auto& ctx = (*gpt::getContext());
+
+    const auto ggmlEvaluateStart = std::chrono::steady_clock::now();
 
     // Validate all inputs first
     if (!execCtx)
@@ -1805,11 +2067,13 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
             llama_server_session_clear(instance->serverHandle, instance->sessionId);
             instance->sessionHasContent = false;
             instance->systemPromptTokens = 0;
+            instance->pendingSystemPrompt.clear();
         }
+        instance->pendingSystemPrompt = system;
         instance->inChatMode = chatMode;
     }
     // Note: In instruct mode, we DON'T clear here when receiving a user-only message.
-    // The session should retain the system prompt that was cached in a previous call.
+    // The session should retain any existing context, or consume a staged system prompt from a previous call.
     // Clearing happens only when a NEW system prompt arrives (above) which starts a fresh instruction.
     
     // Ensure we have context space for the new prompt and response (chat mode only)
@@ -1827,12 +2091,14 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
     // Build the full set of runtime+sampler params to pass with every server call.
     // The old CLI implementation applied ALL params on every evaluate (users can change between calls).
     json evalParams = buildFullParamsJson(runtime, sampler, instance->maxTokens, instance->inChatMode);
+    int promptTokensForRequest = 0;
+    double promptMillisecondsForRequest = 0.0;
     
     // Helper to wrap a messages array with ALL current params for the server
     auto buildMessagesJson = [&evalParams](const json& messages) -> std::string {
         json wrapper = evalParams;
         wrapper["messages"] = messages;
-        return wrapper.dump();
+        return nvigi::gpt::dumpJsonWithUtf8Fallback(wrapper, "chat messages wrapper");
     };
     
     // Determine if we should generate a response
@@ -1841,29 +2107,54 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
     
     // Check if prompt is pre-templatized (v3+) - host already applied the chat template
     bool preTemplatized = runtime && runtime->getVersion() >= 3 && runtime->promptPretemplatized;
-    
+
+    // KV-cache prefix carried over from prior calls: the tokens already resident in the session
+    // that this call's add_messages will append after (i.e. reused, not re-prefilled). Captured
+    // BEFORE the adds below and AFTER any clear/truncate above, so in instruct mode - where a new
+    // system prompt clears the session - this is ~0 and reuse % reports the full re-prefill cost.
+    const uint32_t reusedPrefixTokens = static_cast<uint32_t>(
+        std::max(0, llama_server_session_get_context_length(instance->serverHandle, instance->sessionId)));
+
+    const auto prefillStart = std::chrono::steady_clock::now();
+    const uint64_t prefillQpcStart = nvigi::PerfTelemetryHost::nowTicks();
+
+    // Bytes of a system prompt that was staged on a PRIOR call (in instance->pendingSystemPrompt) and
+    // is flushed/prefilled on THIS call. The local `system` string only holds a system prompt supplied
+    // on this call, so without this promptByteSize would under-count a deferred system prompt. Set at
+    // each flush site and guarded on system.empty() there to avoid double-counting a same-call system.
+    size_t flushedSystemBytes = 0;
+
     // When prompt is pre-templatized, bypass the chat template and add raw text directly.
     // The host is responsible for correct formatting including special tokens.
     if (preTemplatized && shouldGenerate)
     {
         std::string rawPrompt;
-        if (!system.empty()) rawPrompt += system;
+        const bool includedPendingSystem = !instance->pendingSystemPrompt.empty();
+        if (includedPendingSystem) rawPrompt += instance->pendingSystemPrompt;
         if (!user.empty()) rawPrompt += user;
         if (!assistant.empty()) rawPrompt += assistant;
         
         if (!rawPrompt.empty())
         {
             bool addBos = !instance->sessionHasContent;
+            const auto promptBegin = std::chrono::steady_clock::now();
             int tokensAdded = llama_server_session_add_raw_text(
                 instance->serverHandle, instance->sessionId, rawPrompt.c_str(), addBos);
+            promptMillisecondsForRequest += gpt::elapsedMilliseconds(promptBegin, std::chrono::steady_clock::now());
             
             if (tokensAdded < 0)
             {
                 NVIGI_LOG_ERROR("Failed to add pre-templatized prompt to session");
                 return kResultInvalidState;
             }
+            promptTokensForRequest += tokensAdded;
             
             instance->sessionHasContent = true;
+            if (includedPendingSystem)
+            {
+                if (system.empty()) flushedSystemBytes = instance->pendingSystemPrompt.size();
+                instance->pendingSystemPrompt.clear();
+            }
             NVIGI_LOG_VERBOSE("Added pre-templatized prompt (%d tokens, add_bos=%s)", 
                               tokensAdded, addBos ? "true" : "false");
         }
@@ -1873,173 +2164,260 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
     }
     else
     {
-    
-    // Step 1: Add system prompt if provided (without generation prompt)
-    // This prepares the context without triggering generation
-    if (!system.empty())
-    {
-        nvtx3::scoped_range r{"ggmlEvaluate Add system prompt"};
-        json systemMessages = json::array();
-        systemMessages.push_back({{"role", "system"}, {"content", system}});
-        std::string systemStr = buildMessagesJson(systemMessages);
-        
-        // Track tokens for system prompt
-        int preLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
-        
-        // add_generation_prompt=false - just store in context, don't prepare for response
-        int tokensAdded = llama_server_session_add_messages(
-            instance->serverHandle,
-            instance->sessionId,
-            systemStr.c_str(),
-            false  // No assistant prefix - we're just caching the system prompt
-        );
-        
-        if (tokensAdded < 0)
+        json messages = json::array();
+        bool includedPendingSystem = false;
+        bool includedUserMessage = false;
+        bool includedAssistantMessage = false;
+
+        if (!instance->pendingSystemPrompt.empty() && shouldGenerate)
         {
-            NVIGI_LOG_ERROR("Failed to add system prompt to session");
-            return kResultInvalidState;
+            messages.push_back({{"role", "system"}, {"content", instance->pendingSystemPrompt}});
+            includedPendingSystem = true;
         }
-        
-        // Track system prompt tokens for context truncation
-        int postLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
-        instance->systemPromptTokens = (postLen > preLen) ? (postLen - preLen) : tokensAdded;
-        
-        instance->sessionHasContent = true;
-        NVIGI_LOG_VERBOSE("Added system prompt to session (%d tokens)", instance->systemPromptTokens);
-    }
-    
-    // Step 2: Add user message if provided (with generation prompt)
-    // For VLM: when image data is available, build multimodal content blocks
-    if (!user.empty() || !imageDataUrl.empty())
-    {
-        nvtx3::scoped_range r{ "ggmlEvaluate Add user message" };
-        json userMessages = json::array();
-        
-        if (!imageDataUrl.empty())
+
+        // Add user message if provided. For VLM: when image data is available,
+        // build multimodal content blocks.
+        if (!user.empty() || !imageDataUrl.empty())
         {
-            // Multimodal message: content is an array of content blocks (OpenAI format)
-            // [{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:..."}}]
-            //
-            // Backward compatibility with <image> marker:
-            // The old VLM implementation allowed hosts to place "<image>" in the user text to control
-            // where the image appears in the prompt. We support this by splitting the text at "<image>"
-            // and interleaving text/image content blocks. If no "<image>" marker is found, the image
-            // is appended after the text (matching the old default behavior for Nemovision models).
-            // Only one image per prompt is supported - additional "<image>" markers are stripped.
-            json contentBlocks = json::array();
-            json imageBlock = {
-                {"type", "image_url"},
-                {"image_url", {{"url", imageDataUrl}}}
-            };
-            
-            if (!user.empty())
+            json userMessage;
+
+            if (!imageDataUrl.empty())
             {
-                const std::string imageMarker = "<image>";
-                size_t markerPos = user.find(imageMarker);
-                
-                if (markerPos != std::string::npos)
+                // Multimodal message: content is an array of content blocks (OpenAI format)
+                // [{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:..."}}]
+                //
+                // Backward compatibility with <image> marker:
+                // The old VLM implementation allowed hosts to place "<image>" in the user text to control
+                // where the image appears in the prompt. We support this by splitting the text at "<image>"
+                // and interleaving text/image content blocks. If no "<image>" marker is found, the image
+                // is appended after the text (matching the old default behavior for Nemovision models).
+                // Only one image per prompt is supported - additional "<image>" markers are stripped.
+                json contentBlocks = json::array();
+                json imageBlock = {
+                    {"type", "image_url"},
+                    {"image_url", {{"url", imageDataUrl}}}
+                };
+
+                if (!user.empty())
                 {
-                    // Host specified image placement - split text around <image>
-                    std::string textBefore = user.substr(0, markerPos);
-                    std::string textAfter = user.substr(markerPos + imageMarker.size());
-                    
-                    // Strip any additional <image> markers (only 1 image supported)
-                    size_t pos;
-                    while ((pos = textAfter.find(imageMarker)) != std::string::npos)
+                    const std::string imageMarker = "<image>";
+                    size_t markerPos = user.find(imageMarker);
+
+                    if (markerPos != std::string::npos)
                     {
-                        textAfter.erase(pos, imageMarker.size());
+                        // Host specified image placement - split text around <image>
+                        std::string textBefore = user.substr(0, markerPos);
+                        std::string textAfter = user.substr(markerPos + imageMarker.size());
+
+                        // Strip any additional <image> markers (only 1 image supported)
+                        size_t pos;
+                        while ((pos = textAfter.find(imageMarker)) != std::string::npos)
+                        {
+                            textAfter.erase(pos, imageMarker.size());
+                        }
+
+                        if (!textBefore.empty())
+                            contentBlocks.push_back({{"type", "text"}, {"text", textBefore}});
+                        contentBlocks.push_back(imageBlock);
+                        if (!textAfter.empty())
+                            contentBlocks.push_back({{"type", "text"}, {"text", textAfter}});
+
+                        NVIGI_LOG_VERBOSE("Image placed at <image> marker position in user text");
                     }
-                    
-                    if (!textBefore.empty())
-                        contentBlocks.push_back({{"type", "text"}, {"text", textBefore}});
-                    contentBlocks.push_back(imageBlock);
-                    if (!textAfter.empty())
-                        contentBlocks.push_back({{"type", "text"}, {"text", textAfter}});
-                    
-                    NVIGI_LOG_VERBOSE("Image placed at <image> marker position in user text");
+                    else
+                    {
+                        // No marker - image goes after text (default for Nemovision and similar models)
+                        contentBlocks.push_back({{"type", "text"}, {"text", user}});
+                        contentBlocks.push_back(imageBlock);
+                    }
                 }
                 else
                 {
-                    // No marker - image goes after text (default for Nemovision and similar models)
-                    contentBlocks.push_back({{"type", "text"}, {"text", user}});
+                    // Image only, no text
                     contentBlocks.push_back(imageBlock);
                 }
+
+                userMessage = {{"role", "user"}, {"content", contentBlocks}};
+                NVIGI_LOG_VERBOSE("Built multimodal user message with %zu content blocks", contentBlocks.size());
             }
             else
             {
-                // Image only, no text
-                contentBlocks.push_back(imageBlock);
+                // Text-only message
+                userMessage = {{"role", "user"}, {"content", user}};
             }
-            
-            userMessages.push_back({{"role", "user"}, {"content", contentBlocks}});
-            NVIGI_LOG_VERBOSE("Built multimodal user message with %zu content blocks", contentBlocks.size());
+
+            messages.push_back(std::move(userMessage));
+            includedUserMessage = true;
+        }
+
+        if (!assistant.empty())
+        {
+            messages.push_back({{"role", "assistant"}, {"content", assistant}});
+            includedAssistantMessage = true;
+        }
+
+        if (!shouldGenerate && !instance->pendingSystemPrompt.empty())
+        {
+            nvtx3::scoped_range r{ "ggmlEvaluate Add system prompt" };
+            json systemMessages = json::array();
+            systemMessages.push_back({{"role", "system"}, {"content", instance->pendingSystemPrompt}});
+            std::string systemStr = buildMessagesJson(systemMessages);
+
+            int preLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
+            if (preLen < 0)
+            {
+                NVIGI_LOG_ERROR("Failed to get session context length before adding system prompt");
+                return kResultInvalidState;
+            }
+
+            const auto promptBegin = std::chrono::steady_clock::now();
+            int tokensAdded = llama_server_session_add_messages(
+                instance->serverHandle,
+                instance->sessionId,
+                systemStr.c_str(),
+                false
+            );
+            promptMillisecondsForRequest += gpt::elapsedMilliseconds(promptBegin, std::chrono::steady_clock::now());
+
+            if (tokensAdded >= 0)
+            {
+                promptTokensForRequest += tokensAdded;
+                int postLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
+                instance->systemPromptTokens = (postLen > preLen) ? (postLen - preLen) : tokensAdded;
+                instance->sessionHasContent = true;
+                if (system.empty()) flushedSystemBytes = instance->pendingSystemPrompt.size();
+                instance->pendingSystemPrompt.clear();
+                NVIGI_LOG_VERBOSE("Added system prompt to session (%d tokens)", instance->systemPromptTokens);
+            }
+            else
+            {
+                int currentLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
+                if (currentLen < 0)
+                {
+                    NVIGI_LOG_ERROR("Failed to add system prompt to session");
+                    return kResultInvalidState;
+                }
+
+                if (currentLen > preLen && !llama_server_session_truncate(instance->serverHandle, instance->sessionId, preLen))
+                {
+                    if (!persistentKV && llama_server_session_clear(instance->serverHandle, instance->sessionId))
+                    {
+                        instance->sessionHasContent = false;
+                        instance->systemPromptTokens = 0;
+                    }
+                    else
+                    {
+                        NVIGI_LOG_ERROR("Failed to restore session after system prompt add failure");
+                        return kResultInvalidState;
+                    }
+                }
+
+                NVIGI_LOG_VERBOSE("System-only prompt was not accepted by the chat template; staging for the next user message");
+            }
+        }
+
+        if (!messages.empty())
+        {
+            nvtx3::scoped_range r{ "ggmlEvaluate Add prompt messages" };
+            std::string messagesStr = buildMessagesJson(messages);
+
+            // add_generation_prompt=true if no assistant prefix, false if we have one
+            // (assistant prefix means we're doing constrained generation)
+            bool addGenPrompt = assistant.empty();
+
+            // Track tokens for truncation. When the system prompt is rendered
+            // together with the first user message, this is a conservative upper
+            // bound that keeps the initial turn intact.
+            int preLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
+            if (preLen < 0)
+            {
+                NVIGI_LOG_ERROR("Failed to get session context length before adding prompt messages");
+                return kResultInvalidState;
+            }
+
+            const auto promptBegin = std::chrono::steady_clock::now();
+            int tokensAdded = llama_server_session_add_messages(
+                instance->serverHandle,
+                instance->sessionId,
+                messagesStr.c_str(),
+                addGenPrompt
+            );
+            promptMillisecondsForRequest += gpt::elapsedMilliseconds(promptBegin, std::chrono::steady_clock::now());
+
+            if (tokensAdded < 0)
+            {
+                NVIGI_LOG_ERROR("Failed to add prompt messages to session");
+                return kResultInvalidState;
+            }
+            promptTokensForRequest += tokensAdded;
+
+            int postLen = llama_server_session_get_context_length(instance->serverHandle, instance->sessionId);
+            if (includedPendingSystem)
+            {
+                instance->systemPromptTokens = (postLen > preLen) ? (postLen - preLen) : tokensAdded;
+                if (system.empty()) flushedSystemBytes = instance->pendingSystemPrompt.size();
+                instance->pendingSystemPrompt.clear();
+            }
+
+            instance->sessionHasContent = true;
+            NVIGI_LOG_VERBOSE(
+                "Added prompt messages (%d tokens, system=%s, user=%s, assistant=%s, add_generation_prompt=%s)",
+                tokensAdded,
+                includedPendingSystem ? "true" : "false",
+                includedUserMessage ? "true" : "false",
+                includedAssistantMessage ? "true" : "false",
+                addGenPrompt ? "true" : "false");
+        }
+    } // end of else (non-pretemplatized path)
+    
+    // Prefill complete. Snapshot the metrics measured during setup + prefill so they can be reported
+    // whether or not we go on to generate (the prefill-only path emits just below; the generate path
+    // bundles them into EvalPerfInfo). totalPromptTokens is captured AFTER the adds and BEFORE generate
+    // appends output, so reusedPrefixTokens <= totalPromptTokens and reuse % is well-formed.
+    const auto prefillEnd = std::chrono::steady_clock::now();
+    const float contextStallMs = std::chrono::duration<float, std::milli>(prefillStart - ggmlEvaluateStart).count();
+    const float prefillTimeMs = std::chrono::duration<float, std::milli>(prefillEnd - prefillStart).count();
+    const size_t promptByteSize = system.size() + user.size() + assistant.size() + flushedSystemBytes;
+    const uint32_t totalPromptTokens = static_cast<uint32_t>(
+        std::max(0, llama_server_session_get_context_length(instance->serverHandle, instance->sessionId)));
+
+    // If only system prompt was provided (no user message), don't generate - just return.
+    // The prompt was either cached successfully or staged for the next user/image turn.
+    if (!shouldGenerate)
+    {
+        if (!instance->pendingSystemPrompt.empty())
+        {
+            NVIGI_LOG_VERBOSE("System prompt staged, awaiting user message before generation");
+        }
+        else if (!system.empty())
+        {
+            NVIGI_LOG_VERBOSE("System prompt cached, awaiting user message before generation");
         }
         else
         {
-            // Text-only message
-            userMessages.push_back({{"role", "user"}, {"content", user}});
+            NVIGI_LOG_VERBOSE("No generation requested, awaiting user message before generation");
         }
-        
-        std::string userStr = buildMessagesJson(userMessages);
-        
-        //NVIGI_LOG_VERBOSE("Server JSON %s", userStr.c_str());
 
-        // add_generation_prompt=true if no assistant prefix, false if we have one
-        // (assistant prefix means we're doing constrained generation)
-        bool addGenPrompt = assistant.empty();
-        
-        int tokensAdded = llama_server_session_add_messages(
-            instance->serverHandle,
-            instance->sessionId,
-            userStr.c_str(),
-            addGenPrompt
-        );
-        
-        if (tokensAdded < 0)
+        // Prompt-only submission (no generation). llama.cpp decodes full n_batch batches eagerly but
+        // defers the trailing sub-batch (the whole prompt if shorter than n_batch) to the next call,
+        // so prefillTimeMs/cachedTokens are best-effort. Guarded on context growth (no-op emits nothing).
+        if (totalPromptTokens > reusedPrefixTokens)
         {
-            NVIGI_LOG_ERROR("Failed to add user message to session");
-            return kResultInvalidState;
+            nvigi::GPTPerformanceData gpd{};
+            gpd.contextStallMs = contextStallMs;
+            gpd.prefillTimeMs = prefillTimeMs;
+            gpd.decodeTimeMs = 0.0f;
+            gpd.totalTimeMs = std::chrono::duration<float, std::milli>(prefillEnd - ggmlEvaluateStart).count();
+            gpd.timeToFirstTokenMs = 0.0f; // nothing generated
+            gpd.promptByteSize = static_cast<uint32_t>(promptByteSize);
+            gpd.inputTokens = totalPromptTokens;
+            gpd.cachedTokens = reusedPrefixTokens;
+            gpd.outputTokens = 0;
+            gpd.tokensToPredict = 0; // not a generation request
+            gpd.qpcStartTicks = prefillQpcStart;
+            emitGptPerf(execCtx->instance, "gpt.evaluate.prompt", gpd);
         }
-        
-        instance->sessionHasContent = true;
-        NVIGI_LOG_VERBOSE("Added user message to session (%d tokens, add_generation_prompt=%s)", 
-                          tokensAdded, addGenPrompt ? "true" : "false");
-    }
-    
-    // Step 3: Add assistant prefix if provided (for constrained generation)
-    if (!assistant.empty())
-    {
-        nvtx3::scoped_range r{ "ggmlEvaluate Add assistant prefix" };
-        json assistantMessages = json::array();
-        assistantMessages.push_back({{"role", "assistant"}, {"content", assistant}});
-        std::string assistantStr = buildMessagesJson(assistantMessages);
-        
-        // add_generation_prompt=false - the assistant content IS the start of generation
-        int tokensAdded = llama_server_session_add_messages(
-            instance->serverHandle,
-            instance->sessionId,
-            assistantStr.c_str(),
-            false  // No additional assistant prefix needed
-        );
-        
-        if (tokensAdded < 0)
-        {
-            NVIGI_LOG_ERROR("Failed to add assistant prefix to session");
-            return kResultInvalidState;
-        }
-        
-        instance->sessionHasContent = true;
-        NVIGI_LOG_VERBOSE("Added assistant prefix to session (%d tokens)", tokensAdded);
-    }
-    
-    } // end of else (non-pretemplatized path)
-    
-    // If only system prompt was provided (no user message), don't generate - just return
-    // This allows the host to set up the context without triggering a response
-    if (!shouldGenerate)
-    {
-        NVIGI_LOG_VERBOSE("System prompt cached, awaiting user message before generation");
-        
+
         // For async mode, we need to signal completion via an async task
         // We can't call deliverResponse directly as it would block the main thread
         if (async)
@@ -2084,10 +2462,24 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
 
     // Reset cancellation flag
     instance->cancelled.store(false);
+    instance->promptTokensForCurrentRequest = promptTokensForRequest;
+    instance->promptMillisecondsForCurrentRequest = promptMillisecondsForRequest;
 
     // Execute request using session-based generation
     nvigi::Result result = kResultOk;
-    
+
+    // Bundle the setup + prefill telemetry measured above for the generate report.
+    const int64_t evalStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(ggmlEvaluateStart.time_since_epoch()).count();
+    const EvalPerfInfo perf{
+        contextStallMs,
+        prefillTimeMs,
+        prefillQpcStart,
+        reusedPrefixTokens,
+        totalPromptTokens,
+        promptByteSize,
+        evalStartNs,
+    };
+
     if (async)
     {
         // Wait for any previous async job to complete
@@ -2119,15 +2511,15 @@ nvigi::Result ggmlEvaluate(nvigi::InferenceExecutionContext* execCtx, bool async
         }
         
         // Launch async session request (capture customJson by value for thread safety)
-        instance->asyncJob = std::async(std::launch::async, 
-            [instance, execCtx, customJson]() -> nvigi::Result {
-                return sendSessionRequest(instance, execCtx, true, customJson);
+        instance->asyncJob = std::async(std::launch::async,
+            [instance, execCtx, perf, customJson]() -> nvigi::Result {
+                return sendSessionRequest(instance, execCtx, true, perf, customJson);
             });
     }
     else
     {
         // Blocking session request
-        result = sendSessionRequest(instance, execCtx, false, customJson);
+        result = sendSessionRequest(instance, execCtx, false, perf, customJson);
     }
 
     return result;
@@ -2223,10 +2615,108 @@ static bool ggmlSessionSeqSetData(const nvigi::InferenceInstance* instance,
     if (!instance || !instance->data || !buffer || buffer_size==0)
         return false;
     auto* ctx = static_cast<const nvigi::gpt::InferenceContext*>(instance->data);
-    if (!ctx->serverHandle || ctx->sessionId < 0) 
+    if (!ctx->serverHandle || ctx->sessionId < 0)
         return false;
     return llama_server_session_seq_set_data(ctx->serverHandle, ctx->sessionId,
         buffer, buffer_size, n_past);
+}
+
+
+//=============================================================================
+// Reranker (LlamaCPP reranking models) - IGPTReranker implementation
+//
+// Wraps the stateless llama_server_rerank JSON route. The server must have been
+// initialized with "reranking": true (LLAMA_POOLING_TYPE_RANK). Response is in
+// Jina format: {"results": [{"index": N, "relevance_score": float, ...}, ...]}
+// sorted by descending relevance_score; we map results back to caller order
+// via the "index" field.
+//=============================================================================
+
+static bool ggmlIsRerankerModel(const nvigi::InferenceInstance* instance)
+{
+    if (!instance || !instance->data)
+        return false;
+    auto* ctx = static_cast<const nvigi::gpt::InferenceContext*>(instance->data);
+    return ctx->modelInfo.value("reranker", false);
+}
+
+static size_t ggmlRerank(const nvigi::InferenceInstance* instance,
+    const char* query, const char* const* docs, size_t n_docs, size_t top_n, float* out_scores)
+{
+    if (!instance || !instance->data || !query || !docs || !out_scores || n_docs == 0)
+        return 0;
+    auto* ctx = static_cast<const nvigi::gpt::InferenceContext*>(instance->data);
+    // Note: rerank is stateless and does not require a session (sessionId may be -1).
+    if (!ctx->serverHandle)
+        return 0;
+
+    json docs_array = json::array();
+    for (size_t i = 0; i < n_docs; ++i)
+    {
+        if (!docs[i])
+        {
+            NVIGI_LOG_ERROR("Rerank: docs[%zu] is null", i);
+            return 0;
+        }
+        docs_array.push_back(docs[i]);
+    }
+
+    json request = {
+        {"query", query},
+        {"documents", std::move(docs_array)},
+    };
+    if (top_n > 0)
+    {
+        request["top_n"] = top_n;
+    }
+
+    const std::string request_str = nvigi::gpt::dumpJsonWithUtf8Fallback(request, "rerank request");
+    char* response = llama_server_rerank(ctx->serverHandle, request_str.c_str());
+    if (!response)
+    {
+        NVIGI_LOG_ERROR("llama_server_rerank returned null");
+        return 0;
+    }
+
+    // Entries not in the response (when top_n < n_docs) are marked as -infinity so callers can
+    // distinguish "not scored" from a real low score.
+    const float kNotScored = -std::numeric_limits<float>::infinity();
+    for (size_t i = 0; i < n_docs; ++i)
+    {
+        out_scores[i] = kNotScored;
+    }
+
+    size_t written = 0;
+    try {
+        json resp = json::parse(response);
+        if (resp.contains("error"))
+        {
+            NVIGI_LOG_ERROR("llama_server_rerank error: %s", nvigi::gpt::dumpJsonWithUtf8Fallback(resp["error"], "rerank error payload").c_str());
+        }
+        else if (resp.contains("results") && resp["results"].is_array())
+        {
+            for (const auto& entry : resp["results"])
+            {
+                if (!entry.contains("index") || !entry.contains("relevance_score"))
+                    continue;
+                size_t idx = entry["index"].get<size_t>();
+                if (idx >= n_docs)
+                    continue;
+                out_scores[idx] = entry["relevance_score"].get<float>();
+                ++written;
+            }
+        }
+        else
+        {
+            NVIGI_LOG_ERROR("llama_server_rerank: unexpected response shape");
+        }
+    } catch (const std::exception& e) {
+        NVIGI_LOG_ERROR("Failed to parse rerank response: %s", e.what());
+        written = 0;
+    }
+
+    llama_server_free_response(response);
+    return written;
 }
 
 //=============================================================================
@@ -2269,6 +2759,14 @@ nvigi::Result cancelAsyncEvaluation(nvigi::InferenceExecutionContext* execCtx)
 {
     NVIGI_CATCH_EXCEPTION(gptCancelAsyncEvaluation(execCtx));
 }
+nvigi::Result registerPerfCallback(nvigi::PFun_nvigiPerformanceCallback* cb, void* userData, nvigi::PerformanceCallbackHandle* outHandle)
+{
+    NVIGI_CATCH_EXCEPTION((*gpt::getContext()).perfHost.registerCallback(cb, userData, outHandle));
+}
+nvigi::Result unregisterPerfCallback(nvigi::PerformanceCallbackHandle handle)
+{
+    NVIGI_CATCH_EXCEPTION((*gpt::getContext()).perfHost.unregisterCallback(handle));
+}
 } // gpt
 
 //=============================================================================
@@ -2290,7 +2788,9 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
     info.author = "NVIDIA";
     info.build = GIT_BRANCH_AND_LAST_COMMIT;
     info.interfaces = { plugin::getInterfaceInfo<IGeneralPurposeTransformer>(),
-                   plugin::getInterfaceInfo<nvigi::IGPTSessionState>() };
+                   plugin::getInterfaceInfo<nvigi::IGPTSessionState>(),
+                   plugin::getInterfaceInfo<nvigi::IPerformanceTelemetry>(),
+                   plugin::getInterfaceInfo<nvigi::IGPTReranker>() };
 
     // Always the same OS requirements
     info.minOS = { NVIGI_DEF_MIN_OS_MAJOR, NVIGI_DEF_MIN_OS_MINOR, NVIGI_DEF_MIN_OS_BUILD };
@@ -2346,6 +2846,11 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
     framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
     ctx.isystem = nullptr;
 
+    // ggml plugin - add system requirements
+#ifndef NVIGI_ARM64
+    info.minSystemFlags |= SystemFlags::eAVX2;
+#endif
+
     return kResultOk;
 }
 
@@ -2374,7 +2879,7 @@ Result nvigiPluginRegister(framework::IFramework* framework)
     ctx.api.createInstance = gpt::createInstance;
     ctx.api.destroyInstance = gpt::destroyInstance;
     ctx.api.getCapsAndRequirements = gpt::getCapsAndRequirements;
- 
+
     framework->addInterface(ctx.feature, &ctx.api, 0);
 
     // Add polled interface
@@ -2387,6 +2892,16 @@ Result nvigiPluginRegister(framework::IFramework* framework)
     ctx.sessionStateApi.seq_get_data = ggmlSessionSeqGetData;
     ctx.sessionStateApi.seq_set_data = ggmlSessionSeqSetData;
     framework->addInterface(ctx.feature, &ctx.sessionStateApi, 0);
+
+    // Add performance telemetry interface.
+    ctx.perfApi.registerCallback = gpt::registerPerfCallback;
+    ctx.perfApi.unregisterCallback = gpt::unregisterPerfCallback;
+    framework->addInterface(ctx.feature, &ctx.perfApi, 0);
+
+    // Add reranker interface (LlamaCPP reranking models)
+    ctx.rerankerApi.rerank = ggmlRerank;
+    ctx.rerankerApi.is_reranker_model = ggmlIsRerankerModel;
+    framework->addInterface(ctx.feature, &ctx.rerankerApi, 0);
 
     return kResultOk;
 }

@@ -723,6 +723,12 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
     info.minDriver = {};
     info.minOS = { NVIGI_DEF_MIN_OS_MAJOR, NVIGI_DEF_MIN_OS_MINOR, NVIGI_DEF_MIN_OS_BUILD };
     info.minGPUArch = {};
+
+    // ggml plugin - add system requirements
+#ifndef NVIGI_ARM64
+    info.minSystemFlags |= SystemFlags::eAVX2;
+#endif
+
     return kResultOk;
 }
 

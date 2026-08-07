@@ -4,9 +4,9 @@ The focus of this guide is on using In-Game Inferencing to integrate a GPT model
 
 Please read the [Programming Guide for AI](nvigi_core/docs/ProgrammingGuideAI.md) located in the NVIGI Core package to learn more about overall AI inference API in NVIGI SDK.
 
-> **MIN RUNTIME SPEC:** Note that all GPT GGML-based backends require a CPU supporting AVX2 instructions.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
+> **MIN RUNTIME SPEC:** Note that all GPT GGML-based backends require a CPU supporting AVX2 instructions when running on x64 platforms.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
 
-> **IMPORTANT**: This guide might contain pseudo code, for the up to date implementation and source code which can be copy pasted please see the SDK's Basic command line sample [Source Code](../source/samples/nvigi.basic/basic.cpp) and [Docs](Samples.md).  The Basic command-line sample includes use of the GPT plugins to respond to text queries.
+> **IMPORTANT**: This guide might contain pseudo code, for the up to date implementation and source code which can be copy pasted please see the SDK's Basic command line sample [Source Code](../source/samples/nvigi.basic/basic.cpp) and [Docs](SamplesBasic.md).  The Basic command-line sample includes use of the GPT plugins to respond to text queries.
 
 > **NOTE**: It is best to use one GPU inference API (CUDA, Vulkan or D3D12) per application run/process and not switch between them at runtime for optimal performance and stability.
 
@@ -186,7 +186,7 @@ Now we continue with setting up the rest of the creation parameters, like model 
         // Handle error
     }
 ```
-As mention in the previous section, we detected that `GPTSamplerParameters` is supported so we can chain it with the rest of our creation paramters:
+As mention in the previous section, we detected that `GPTSamplerParameters` is supported so we can chain it with the rest of our creation parameters:
 ```cpp
    // Using helper operator hence *sampler
    if(NVIGI_FAILED(params.chain(*sampler)))
@@ -211,7 +211,26 @@ Next we need to provide information about D3D12 properties if our application is
     }
 ```
 
-### 3.2.1 D3D12 AUTOTUNING
+### 3.2.1 Experimental Parameters
+
+While many parameters have already been exposed in GPTCreationParameters, you can additionally set the llama_args string as a json array of parameters to attempt to activate some parameters we may not have exposed.  This string is simply the same parameters you would pass to the llama-cli command line to achieve a certain effect.  This will not work in all cases, especially when a parameter might activate brand new functionality, but it can be a way to potentially reach functionality that is more obscure, but still useful in setting standard things like sampler settings, stop conditions, etc, without needing to wait for a new release of IGI.
+
+The following example, for instance, should activate a reasoning budget for thinking related models.
+
+```cpp
+            params.llamaArgsJsonCStr = "["
+            "    \"--reasoning-format\","
+            "    \"deepseek\","
+            "    \"--reasoning-budget\","
+            "    \"25\","
+            "    \"--reasoning-budget-message\","
+            "    \"[thinking budget exhausted]\""
+            "]";
+```
+
+There are no guarantees that the parameterization will work, but it provides a passthrough to at least attempt to get the parameter to LlamaCPP where it may be picked up.  Use with caution.
+
+### 3.2.2 D3D12 AUTOTUNING
 
 The GPT D3D12 backend supports optional compute autotuning through `nvigi::D3D12Parameters::flags`.
 
@@ -329,7 +348,7 @@ auto instance = Instance::create(
 // RAII ensures proper cleanup when instance goes out of scope
 ```
 
-> **NOTE:** D3D12 compute autotuning is currently configured through the low-level `nvigi::D3D12Parameters::flags` API shown in section 3.2.1.
+> **NOTE:** D3D12 compute autotuning is currently configured through the low-level `nvigi::D3D12Parameters::flags` API shown in section 3.2.2.
 
 The wrapper automatically:
 - Loads the correct plugin based on backend
@@ -703,7 +722,7 @@ Cloud inference can operate in two modes as described in next two sections.
 
 In this mode cloud inference is **exactly the same as the local one** which is described in the previous section. The only difference would be to obtain interface from `nvigi::plugin::gpt::cloud::rest::kId` plugin and create instance with it as shown in [section 3](#30-create-gpt-instances)
 
-#### 5.3.1 FULL CONTROL VIA JSON INPUT SLOT
+#### 5.3.2 FULL CONTROL VIA JSON INPUT SLOT
 
 To obtain full control over the prompt engineering the standard `system/user/assistant` input slots can be omitted and instead JSON input slot is used to define the entire REST request sent to the cloud end-point. Here is an example:
 
@@ -1245,6 +1264,17 @@ if(NVIGI_FAILED(res, igptCloud.destroyInstance(gptInstanceCloud)))
 } 
 ```
 
+> **NOTE (performance telemetry teardown):** If you registered an `IPerformanceTelemetry` callback
+> (see `nvigi_perf.h`), observe this ordering. A performance event (e.g. `gpt.evaluate`) may still be
+> emitted from the inference worker thread right up until `destroyInstance()` returns — that call cancels
+> the worker and, in the normal case, joins it before emitting `eInstanceDestroyed` last. (If the worker
+> fails to complete within the internal timeout — a "server is stuck" error condition — teardown proceeds
+> without a clean join, so a late event can still trail `eInstanceDestroyed`; this is logged as an error.)
+> `unregisterCallback()` stops *future* events from being routed to your callback but does **not** wait for an emit already in flight,
+> so the callback function and its `userData` must remain valid until you have externally guaranteed no
+> in-flight callback can still reference them. In practice: call `destroyInstance()` for every instance
+> feeding a callback, then `unregisterCallback()`, and only then free the callback/userData.
+
 ## 8.0 UNLOAD INTERFACE(S)
 
 Once GPT is no longer needed each interface should be unloaded like this:
@@ -1457,6 +1487,156 @@ runtime.loraScales = loraScales;
 As during creation, the loraNames and loraScales lifetime must exceed the duration of the evaluate call before they can be properly disposed of.
 
 Creation must always happen, as bookkeeping occurs to prepare for referencing loras, but the runtime modifications are only necessary if you intend to change the weighting of the loras dynamically per evaluate call.
+
+## 11.0 RERANKING
+
+Reranking is a technique used in Retrieval-Augmented Generation (RAG) pipelines to score a set of candidate documents against a query and return a relevance score per document (higher = more relevant). It is typically applied after an initial retrieval step to re-order results before passing them to a generative model.
+
+The NVIGI reranker interface is provided by the GGML backend only (`nvigi.plugin.gpt.ggml.{cuda|cpu|...}.dll`). It is stateless — it does not use the session's KV cache — and is exposed via the `IGPTReranker` supplemental interface rather than the standard `IGeneralPurposeTransformer` interface.
+
+Only specialized reranker models will properly support the `IGPTReranker` interface.  Reranker models are architected to efficiently, directly score a set of documents against a specific query and implement standard conventions for inputs and return values.  
+
+> **NOTE:** The reranker interface is an optional, backend-specific supplement. It is distinct from the standard GPT inference interface and must be obtained separately (see below).
+
+### 11.1 MODEL CONFIGURATION
+
+A reranker model requires `"reranker": true` in its `nvigi.model.config.json`. This enables `LLAMA_POOLING_TYPE_RANK` on the underlying llama.cpp server. Without this flag, all `rerank()` calls return 0 even if the model file is otherwise valid.  Also note that setting this flag to true for a model that is not a reranker model will not work and calls to `rerank()` will fail.
+
+```json
+{
+    "name": "my-reranker-model",
+    "vram": 1024,
+    "reranker": true,
+    "model": { ... }
+}
+```
+
+The model GGUF and its config JSON are placed under the standard GUID folder:
+
+```
+nvigi.models\nvigi.plugin.gpt.ggml\{YOUR-MODEL-GUID}\
+    my-reranker-model.gguf
+    nvigi.model.config.json
+```
+
+### 11.2 MODERN C++ WRAPPER (RECOMMENDED)
+
+The C++ wrapper exposes reranking through two methods on `gpt::Instance`. No separate interface loading is required — the wrapper handles it automatically.
+
+```cpp
+#include "gpt.hpp"
+using namespace nvigi::gpt;
+
+// Create an instance backed by a reranker model GUID as usual.
+// The wrapper silently loads IGPTReranker alongside the standard interface.
+auto instance = Instance::create(guid, cuda_config, cpu_config,
+                                  core.loadInterface(), core.unloadInterface()).value();
+
+// Guard: confirm this instance was loaded with a reranker model.
+if (!instance->has_reranker()) {
+    // Either the backend doesn't support reranking or the model config
+    // doesn't set "reranker": true.
+    return;
+}
+
+std::string query = "Who is Archimedes?";
+std::vector<std::string> docs = {
+    "Taylor Swift is an American singer-songwriter.",
+    "Archimedes was an ancient Greek mathematician from Syracuse.",
+    "The capital of France is Paris."
+};
+
+// Score every document (top_n == 0).
+auto scores = instance->rerank(query, docs);
+if (!scores.has_value()) {
+    // Error or unsupported model — check has_reranker() first.
+    return;
+}
+
+// scores->size() == docs.size(); one score per document at its original index.
+for (size_t i = 0; i < scores->size(); ++i) {
+    printf("doc[%zu] score=%.4f  %s\n", i, (*scores)[i], docs[i].c_str());
+}
+// Expected: doc[1] (Archimedes) has the highest score.
+```
+
+**top_n — scoring only the most relevant documents:**
+
+Pass a non-zero `top_n` to score only the highest-ranked documents. Entries not in the top-N result set are filled with `-infinity` so the caller can distinguish "not scored" from a genuinely low relevance score.
+
+```cpp
+// Score only the single best document; the rest return -infinity.
+auto top1 = instance->rerank(query, docs, /*top_n=*/1);
+if (!top1.has_value()) {
+    // Error or unsupported model — check has_reranker() first.
+    return;
+}
+
+const float kNotScored = -std::numeric_limits<float>::infinity();
+for (size_t i = 0; i < top1->size(); ++i) {
+    if ((*top1)[i] != kNotScored) {
+        printf("Best match: doc[%zu] score=%.4f\n", i, (*top1)[i]);
+    }
+}
+```
+
+> **NOTE:** Scores are always returned at each document's **original index** regardless of their ranking order, making it easy to map them back to the source document list.
+
+### 11.3 LOW-LEVEL C API
+
+For applications using the low-level NVIGI API, obtain `IGPTReranker` via `nvigiGetInterfaceDynamic` using the same plugin ID as the standard GPT interface:
+
+```cpp
+#include "nvigi_gpt.h"
+
+nvigi::IGPTReranker* iReranker{};
+nvigiGetInterfaceDynamic(nvigi::plugin::gpt::ggml::cuda::kId, &iReranker,
+                          nvigiLoadInterface);
+
+// Verify the interface was provided (GGML backend only) and the model supports reranking.
+if (!iReranker || !iReranker->rerank || !iReranker->is_reranker_model) {
+    LOG("Reranker interface not available for this backend");
+    return;
+}
+
+if (!iReranker->is_reranker_model(instance)) { // instance obtained via nvigiCreateGPTInstance — see Section 3.0
+    LOG("Loaded model is not a reranker (check nvigi.model.config.json)");
+    return;
+}
+
+const char* query = "Who is Archimedes?";
+const char* docs[] = {
+    "Taylor Swift is an American singer-songwriter.",
+    "Archimedes was an ancient Greek mathematician from Syracuse.",
+    "The capital of France is Paris."
+};
+constexpr size_t n_docs = 3;
+
+// Caller allocates the output buffer — one float per document.
+float scores[n_docs]{};
+
+// top_n == 0: score every document.
+size_t n_scored = iReranker->rerank(instance, query, docs, n_docs, /*top_n=*/0, scores);
+if (n_scored != n_docs) {
+    LOG("rerank() returned %zu, expected %zu", n_scored, n_docs);
+    return;
+}
+
+for (size_t i = 0; i < n_docs; ++i) {
+    printf("doc[%zu] score=%.4f  %s\n", i, scores[i], docs[i]);
+}
+```
+
+**`rerank()` return value and `top_n` semantics:**
+
+| `top_n` value | Documents scored | Return value | Unscored entries |
+|---|---|---|---|
+| `0` | All `n_docs` | `n_docs` | — |
+| `k` where `k < n_docs` | Top `k` by relevance | `k` | Filled with `-infinity` |
+| `k` where `k >= n_docs` | All `n_docs` | `n_docs` | — |
+| Any | Error | `0` | — |
+
+> **NOTE:** Unloading the reranker interface follows the same pattern as any other NVIGI interface — call `nvigiUnloadInterface(plugin_id, iReranker)` during shutdown.
 
 ## APPENDIX
 

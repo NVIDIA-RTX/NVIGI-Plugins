@@ -3,7 +3,7 @@
 
 The focus of this guide is on using In-Game Inferencing to integrate an embedding model into an application. One example would be [E5-Large-Unsupervised](https://huggingface.co/intfloat/e5-large-unsupervised)
 
-> **MIN RUNTIME SPEC:** Note that all Embedding backends require a CPU supporting AVX2 instructions.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
+> **MIN RUNTIME SPEC:** Note that all Embedding backends require a CPU supporting AVX2 instructions when running on x64 platforms.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
 
 > **IMPORTANT**: This guide might contain pseudo code, for the up to date implementation and source code which can be copy pasted please see the [rag sample](../source/samples/nvigi.rag/rag.cpp)
 
@@ -15,7 +15,7 @@ Please read the [Programming Guide](../../../nvigi_core/docs/ProgrammingGuide.md
 
 ## 2.0 OBTAIN EMBED INTERFACE(S)
 
-Next, we need to retrieve EMBED's API interface based on what variant we need (cloud, CUDA etc.).  **NOTE** only the local inference plugins are provided/supported in this early release.  The cloud plugins will be added in a later release:
+Next, we need to retrieve EMBED's API interface based on what variant we need (CUDA etc.).  **NOTE:** Cloud backends are not currently supported for Embed; only local inference plugins are available:
 
 ```cpp
 
@@ -41,7 +41,7 @@ One can only obtain interface for a feature which is available on user system. I
 
 Now that we have our interface we can use it to create our EMBED instance. To do this, we need to provide information about Embedding model we want to use, CPU/GPU resources which are available and various other creation parameters.   
 
-> **NOTE** only the local inference plugins are provided/supported in this early release.  The cloud plugins will be added in a later release.
+> **NOTE:** Cloud backends are not currently supported for Embed; only local inference plugins are available.
 
 Here is an example:
 
@@ -147,7 +147,7 @@ nvigi::InferenceInstance* embedInstanceCloud;
 
 ## 4.0 SETUP CALLBACK TO RECEIVE INFERRED DATA
 
-In order to receive transcribed text from the Embedding model inference a special callback needs to be setup like this:
+In order to receive inferred data (float vector embeddings) from the Embedding model inference a special callback needs to be setup like this:
 
 ```cpp
 std::atomic<bool> embed_done = false;
@@ -324,10 +324,10 @@ if(NVIGI_FAILED(res, iembedCloud.destroyInstance(embedInstanceCloud)))
 
 Once EMBED is no longer needed each interface should be unloaded like this:
 
-**NOTE** only the local inference plugins are provided/supported in this early release.  The cloud plugins will be added in a later release.
+**NOTE:** Cloud backends are not currently supported for Embed; only local inference plugins need to be unloaded.
 
 ```cpp
-//! Finally, we destroy our instance(s)
+//! Finally, we unload our interface(s)
 if(NVIGI_FAILED(result, nvigiUnloadInterface(nvigi::plugin::embed::gfn::nvcf::kId , &iembedCloud))) 
 { 
     //! Check error

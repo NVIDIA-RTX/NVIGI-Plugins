@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 if os.istarget("windows") then
 
 group "samples"
@@ -8,6 +11,13 @@ project "nvigi.basic.asr.cxx"
 			kind "ConsoleApp"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "ConsoleApp"
+		filter {}
+	end
+-- NV_ARM64_END
 
     targetdir (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")
     objdir (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")
@@ -39,6 +49,13 @@ project "nvigi.basic.asr.cxx"
 		}
 	filter{}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		libdirs {
+			externaldir .. "vulkanSDK/Lib-ARM64"
+		}
+	filter{}
+-- NV_ARM64_END
 
     vpaths { ["impl"] = {"./**.h","./**.hpp", "./**.cpp", }}
     vpaths { ["shared"] = {ROOT .. "source/samples/shared/cxx_wrappers/**.hpp"}}

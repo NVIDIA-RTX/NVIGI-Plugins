@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 if os.istarget("windows") then
 
 group "samples"
@@ -12,6 +15,13 @@ project "nvigi.3d"
 			kind "WindowedApp"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "WindowedApp"
+		filter {}
+	end
+-- NV_ARM64_END
 
 	targetdir (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")
 	objdir (ROOT .. "_artifacts/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}")
@@ -61,6 +71,7 @@ project "nvigi.3d"
 		ROOT .. "source/plugins/nvigi.asr",
 		ROOT .. "source/plugins/nvigi.gpt",
 		ROOT .. "source/plugins/nvigi.tts",
+		ROOT .. "source/shared",   -- vendor-neutral SDK headers (nvigi_perf.h, ...)
 		ROOT .. "nvigi_core/source/plugins/nvigi.hwi/cuda",
 		ROOT .. "nvigi_core/source/plugins/nvigi.hwi/common",
 		-- Shared wrappers directory
@@ -89,6 +100,19 @@ project "nvigi.3d"
 		}
 	filter {}
 
+	-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		libdirs {
+			donut_dir.."/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/nvrhi/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/thirdparty/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/thirdparty/glfw/src/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/thirdparty/miniz/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir.."/ShaderMake/%{cfg.buildcfg}_%{cfg.platform}",
+		}
+	filter {}
+	-- NV_ARM64_END
 
 	links { 
 		"donut_core.lib",
@@ -119,7 +143,7 @@ project "nvigi.3d"
 
 	postbuildcommands {
 	  '{COPYDIR} %{donut_dir}/shaders %{cfg.buildtarget.directory}/shaders',
-	  '{COPYDIR} %{ROOT}/data/nvigi.test/nvigi.tts/asqflow/mel_spectrograms_targets %{cfg.buildtarget.directory}/tts'
+	  '{COPYDIR} %{ROOT}/data/nvigi.test/nvigi.tts/chatterbox/spk_emb %{cfg.buildtarget.directory}/spk_emb'
 	}
 
 group ""

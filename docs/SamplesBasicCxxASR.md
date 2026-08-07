@@ -23,15 +23,10 @@ The ASR sample requires the following model:
 
 See the top-level documentation that shipped with your development pack for information on how to download these models.
 
-## Building the Sample
-
-The sample is built as part of the SDK build process. After building, copy the binaries using:
-
-```sh
-copy_sdk_binaries.bat <cfg>
-```
-
-This ensures all DLLs and the executable are in the same directory (`bin\x64\Release`).
+These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_MODELS>`: the root of the models tree for the SDK plugins, normally `data/nvigi.models`
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
 
 ## How to Use the ASR Sample
 
@@ -43,13 +38,13 @@ In this mode, you record a fixed duration (5 seconds) of audio and then transcri
 2. Run the command:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models <SDK_MODELS> --sdk bin\x64\Release
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models <SDK_MODELS> --sdk bin\<SDK_PLATFORM>\<Configuration>
 ```
 
 3. In a standard layout binary development pack or GitHub source tree:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration>
 ```
 
 4. At the prompt, press enter with no text to start a 5-second recording
@@ -64,7 +59,7 @@ Streaming mode provides real-time continuous audio streaming with incremental tr
 1. Run the sample with the `--streaming` flag:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --streaming
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --streaming
 ```
 
 2. At the prompt, press enter with no text to start real-time streaming
@@ -99,25 +94,25 @@ Usage: nvigi.basic.asr.cxx [options]
 ### Basic transcription with English language:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --language en
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --language en
 ```
 
 ### Auto-detect language and translate to English:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --detect-lang --translate
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --detect-lang --translate
 ```
 
 ### Use Vulkan backend with streaming mode:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --backend vulkan --streaming
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend vulkan --streaming
 ```
 
 ### Save recorded audio to a WAV file:
 
 ```sh
-bin\x64\Release\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\x64\Release --save-wav recording.wav
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --save-wav recording.wav
 ```
 
 ## Audio Format
@@ -154,17 +149,26 @@ This sample demonstrates:
 - RAII-based resource management
 - `std::expected` for error handling
 
+## Building the Sample
+
+The sample is built as part of the SDK build process. For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
+
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
+  
 ## Run in Debugger
 
-To run `nvigi.basic.asr.cxx` in the debugger:
+For the general procedure and background, see the [Building and Debugging](BuildingAndDebugging.md) guide. The settings specific to this sample are:
 
-1. One-time setup in the project file:
-    1. In the MSVC IDE, edit the project config settings for `nvigi/samples/nvigi.basic.cxx/asr`
-    1. Navigate to the "Debugging" settings
-    1. Set "Command" to `<SDK_ROOT>\bin\x64\Release\nvigi.basic.asr.cxx.exe`
-    1. Set "Command Arguments" as needed (see command line options above)
-    1. Set "Working Directory" to `<SDK_ROOT>/bin/x64/Release`
-1. Build the desired non-production config; Release is recommended
-1. After each (re-)build, re-run `copy_sdk_binaries.bat <cfg>`
-1. The sample can now be run in the debugger
+| Property | Value |
+|----------|-------|
+| **VS Project** | `nvigi/samples/nvigi.basic.cxx/asr` |
+| **Command** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.asr.cxx.exe` |
+| **Command Arguments** | `--models data\nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration>` |
+| **Working Directory** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>` |
+
+
 

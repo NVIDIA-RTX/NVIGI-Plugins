@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 	
 	include ("premake.utils.lua")
 
@@ -5,11 +8,26 @@
 	local project_action = "UNDEFINED"
 	if _ACTION ~= nill then project_action = _ACTION end
 	
+	-- NV_ARM64_BEGIN
+	newoption {
+		trigger = "arm64",
+		description = "Enable building of ARM64"
+	}
+	-- NV_ARM64_END
 
 	-- Where the project files (vs project, solution, etc) go
 	location( ROOT .. "_project/" .. project_action)
 	configurations { "Debug", "Production", "Release" }
 	
+	-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		print("Enabling ARM64 build support")
+		platforms { "arm64" }
+	end
+	filter { "platforms:ARM64" }
+		architecture "ARM64"
+	filter {}
+	-- NV_ARM64_END
 
 	newoption {
 		trigger = "x64",
@@ -22,6 +40,11 @@
 		if _OPTIONS["x64"] ~= nil then
 			return true
 		end
+		-- NV_ARM64_BEGIN
+		if _OPTIONS["arm64"] ~= nil then
+			return false
+		end
+		-- NV_ARM64_END
 		return true
 	end
 
@@ -45,11 +68,12 @@
 	includedirs 
 	{ 
 		externaldir .. "nvtx/c/include",
-		ROOT .. "include",
 		ROOT,
 		coresdkdir,
 		coresdkdir..'include',
-		ROOT.."external/json/source"
+		ROOT.."external/json/source",
+		-- Needed in order to build samples in a binary pack
+		ROOT.."include"
 	}
    	 
 	if os.ishost("windows") then
@@ -132,6 +156,11 @@
 
 	filter {} -- clear filter when you know you no longer need it!
 
+	-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		defines { "NVIGI_ARM64=1" }
+	filter {}
+	-- NV_ARM64_END
 
 	filter {"system:windows"}
 		defines { 

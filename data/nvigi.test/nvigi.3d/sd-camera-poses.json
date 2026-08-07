@@ -1,0 +1,509 @@
+{
+  "poses": [
+    {
+      "direction": [
+        -0.7528046369552612,
+        -0.16918358206748962,
+        0.6361305713653564
+      ],
+      "materialIndex": 0,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        5.845676898956299,
+        1.7099789381027222,
+        -0.05540960654616356
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/5061699253647017043.png",
+      "up": [
+        -0.1292235255241394,
+        0.9855847954750061,
+        0.1091969758272171
+      ]
+    },
+    {
+      "direction": [
+        -0.4231165647506714,
+        -0.5098418593406677,
+        0.7490218877792358
+      ],
+      "materialIndex": 1,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        7.479131698608398,
+        1.732399582862854,
+        -0.4699878990650177
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/7268504077753552595.jpg",
+      "up": [
+        -0.25076064467430115,
+        0.8602685928344727,
+        0.4439111351966858
+      ]
+    },
+    {
+      "direction": [
+        -0.33118778467178345,
+        -0.744644045829773,
+        0.5794996619224548
+      ],
+      "materialIndex": 3,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        7.164239883422852,
+        1.7099789381027222,
+        0.19557859003543854
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/8006627369776289000.png",
+      "up": [
+        -0.36948344111442566,
+        0.6674620509147644,
+        0.646510899066925
+      ]
+    },
+    {
+      "direction": [
+        0.9780183434486389,
+        -0.2084616869688034,
+        -0.004889374133199453
+      ],
+      "materialIndex": 4,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        7.224734306335449,
+        1.954628348350525,
+        -0.11702524125576019
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/8750083169368950601.jpg",
+      "up": [
+        0.20845821499824524,
+        0.9780307412147522,
+        -0.0010429961839690804
+      ]
+    },
+    {
+      "direction": [
+        0.06071069464087486,
+        0.03998807072639465,
+        -0.9973541498184204
+      ],
+      "materialIndex": 5,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        5.9008026123046875,
+        1.3318272829055786,
+        -2.662726879119873
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/5792855332885324923.jpg",
+      "up": [
+        -0.0024304555263370275,
+        0.999200165271759,
+        0.03991425782442093
+      ]
+    },
+    {
+      "direction": [
+        -0.10116063803434372,
+        0.40775975584983826,
+        0.9074682593345642
+      ],
+      "materialIndex": 6,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        2.62050199508667,
+        2.201744318008423,
+        -0.5487489104270935
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/14650633544276105767.jpg",
+      "up": [
+        0.04517665505409241,
+        0.9130892753601074,
+        -0.4052494168281555
+      ]
+    },
+    {
+      "direction": [
+        0.9768388271331787,
+        0.2133450210094452,
+        0.016426123678684235
+      ],
+      "materialIndex": 7,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -0.19039584696292877,
+        1.8658503293991089,
+        -3.7039406299591064
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/15295713303328085182.jpg",
+      "up": [
+        -0.21331700682640076,
+        0.9769765138626099,
+        -0.0035881614312529564
+      ]
+    },
+    {
+      "direction": [
+        -0.38551053404808044,
+        -0.24740418791770935,
+        0.8889166712760925
+      ],
+      "materialIndex": 8,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        8.295999526977539,
+        1.7371782064437866,
+        -1.5634766817092896
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/6047387724914829168.jpg",
+      "up": [
+        -0.09843572229146957,
+        0.9689127802848816,
+        0.22697678208351135
+      ]
+    },
+    {
+      "direction": [
+        0.8613458871841431,
+        -0.5055351257324219,
+        -0.05017467588186264
+      ],
+      "materialIndex": 9,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -2.7626404762268066,
+        2.351949453353882,
+        -0.06218809634447098
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/5823059166183034438.jpg",
+      "up": [
+        0.504677414894104,
+        0.8628072738647461,
+        -0.029399443417787552
+      ]
+    },
+    {
+      "direction": [
+        -0.7083768248558044,
+        -0.4304594397544861,
+        -0.5593808889389038
+      ],
+      "materialIndex": 10,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        2.7682347297668457,
+        5.748733043670654,
+        -0.6362149119377136
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/7441062115984513793.jpg",
+      "up": [
+        -0.3378286063671112,
+        0.9026104211807251,
+        -0.26677027344703674
+      ]
+    },
+    {
+      "direction": [
+        0.00258737918920815,
+        -0.12963692843914032,
+        -0.9915581941604614
+      ],
+      "materialIndex": 11,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -0.571732223033905,
+        1.5200163125991821,
+        -2.5937907695770264
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/11490520546946913238.jpg",
+      "up": [
+        0.00033725990215316415,
+        0.991562008857727,
+        -0.1296330988407135
+      ]
+    },
+    {
+      "direction": [
+        -0.5289902687072754,
+        -0.16425493359565735,
+        0.8325801491737366
+      ],
+      "materialIndex": 12,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        0.297172486782074,
+        5.157576084136963,
+        0.22947438061237335
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/6151467286084645207.jpg",
+      "up": [
+        -0.08808288723230362,
+        0.9864183664321899,
+        0.13863664865493774
+      ]
+    },
+    {
+      "direction": [
+        0.5702463388442993,
+        -0.5728698372840881,
+        -0.5887608528137207
+      ],
+      "materialIndex": 13,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        1.4168519973754883,
+        3.5356693267822266,
+        -0.9494767189025879
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/4975155472559461469.jpg",
+      "up": [
+        0.398555189371109,
+        0.8196479082107544,
+        -0.4114985764026642
+      ]
+    },
+    {
+      "direction": [
+        0.039373982697725296,
+        -0.044987861067056656,
+        -0.9982113242149353
+      ],
+      "materialIndex": 14,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        1.2176353931427002,
+        3.662041425704956,
+        0.45760005712509155
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/4675343432951571524.jpg",
+      "up": [
+        0.0017711285036057234,
+        0.9989876747131348,
+        -0.044950008392333984
+      ]
+    },
+    {
+      "direction": [
+        -0.015556364320218563,
+        0.04997619241476059,
+        -0.9986292719841003
+      ],
+      "materialIndex": 15,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        4.502742767333984,
+        3.6930148601531982,
+        0.4546012282371521
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/2775690330959970771.jpg",
+      "up": [
+        0.0007765365298837423,
+        0.9987502694129944,
+        0.049973078072071075
+      ]
+    },
+    {
+      "direction": [
+        0.024406399577856064,
+        -0.034995902329683304,
+        -0.9990894198417664
+      ],
+      "materialIndex": 16,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -1.754271149635315,
+        3.6930148601531982,
+        1.0426210165023804
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/2185409758123873465.jpg",
+      "up": [
+        0.0008527216268703341,
+        0.9993875026702881,
+        -0.03498551622033119
+      ]
+    },
+    {
+      "direction": [
+        0.06848212331533432,
+        -0.15932148694992065,
+        -0.98484867811203
+      ],
+      "materialIndex": 17,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        5.597691059112549,
+        1.7399240732192993,
+        0.5080049633979797
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/17876391417123941155.jpg",
+      "up": [
+        0.011049718596041203,
+        0.9872267842292786,
+        -0.15893784165382385
+      ]
+    },
+    {
+      "direction": [
+        -0.08860014379024506,
+        -0.2231101244688034,
+        0.9707584381103516
+      ],
+      "materialIndex": 18,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        5.3080220222473145,
+        1.7890580892562866,
+        -0.9971660375595093
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/11474523244911310074.jpg",
+      "up": [
+        -0.020276518538594246,
+        0.9747934937477112,
+        0.22218602895736694
+      ]
+    },
+    {
+      "direction": [
+        0.04396946728229523,
+        -3.883615590893896e-06,
+        0.9990328550338745
+      ],
+      "materialIndex": 19,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -7.049640655517578,
+        1.2564417123794556,
+        -1.333545446395874
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/9288698199695299068.jpg",
+      "up": [
+        2.2539645669894526e-06,
+        1.0,
+        2.9457733035087585e-06
+      ]
+    },
+    {
+      "direction": [
+        -0.8323327302932739,
+        0.059960197657346725,
+        0.5510236024856567
+      ],
+      "materialIndex": 20,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        5.104651927947998,
+        1.2846479415893555,
+        0.33679330348968506
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/16275776544635328252.png",
+      "up": [
+        0.04999823868274689,
+        0.9982007741928101,
+        -0.03309755027294159
+      ]
+    },
+    {
+      "direction": [
+        0.8361233472824097,
+        -0.2182321846485138,
+        0.5032618641853333
+      ],
+      "materialIndex": 21,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        2.740370988845825,
+        1.2910771369934082,
+        0.4836897850036621
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/755318871556304029.jpg",
+      "up": [
+        0.18697407841682434,
+        0.975897490978241,
+        0.11253827810287476
+      ]
+    },
+    {
+      "direction": [
+        -0.08620335161685944,
+        -0.25224900245666504,
+        0.9638150334358215
+      ],
+      "materialIndex": 22,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        8.617498397827148,
+        1.791257381439209,
+        0.49100956320762634
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/8481240838833932244.jpg",
+      "up": [
+        -0.02246948331594467,
+        0.9676622152328491,
+        0.2512468695640564
+      ]
+    },
+    {
+      "direction": [
+        0.9896332025527954,
+        -0.11971291899681091,
+        0.07934081554412842
+      ],
+      "materialIndex": 23,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        7.54307222366333,
+        1.732399582862854,
+        -0.29592829942703247
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/6772804448157695701.jpg",
+      "up": [
+        0.11932972818613052,
+        0.9928085803985596,
+        0.009566027671098709
+      ]
+    },
+    {
+      "direction": [
+        -0.7512492537498474,
+        -0.6593870520591736,
+        -0.028867781162261963
+      ],
+      "materialIndex": 24,
+      "model": "/media/gltf-sample-models/2.0/sponza/gltf/sponza.gltf",
+      "position": [
+        -1.0468518733978271,
+        13.556385040283203,
+        -0.7368332743644714
+      ],
+      "scene": "/media/sponza-plus.scene.json",
+      "texture": "/media/gltf-sample-models/2.0/sponza/gltf/2969916736137545357.jpg",
+      "up": [
+        -0.6589022278785706,
+        0.7518025040626526,
+        -0.025317158550024033
+      ]
+    }
+  ],
+  "version": 1
+}

@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include "nvigi/NVIGIContext.h"
 #include "RenderTargets.h"
 #include "UIData.h"
 #include <random>
@@ -122,6 +121,13 @@ private:
     ScriptingConfig                                 m_ScriptingConfig;
 
 public:
+    struct CameraPose
+    {
+        float3 position = 0.f;
+        float3 direction = float3(1.f, 0.f, 0.f);
+        float3 up = float3(0.f, 1.f, 0.f);
+    };
+
     NVIGISample(DeviceManager* deviceManager, UIData& ui, const std::string& sceneName, ScriptingConfig scriptingConfig);
 
     // Functions of interest
@@ -136,6 +142,16 @@ public:
     void SetCurrentSceneName(const std::string& sceneName);
     std::shared_ptr<ShaderFactory> GetShaderFactory() const { return m_ShaderFactory; };
     std::shared_ptr<donut::vfs::IFileSystem> GetRootFs() const { return m_RootFs; };
+    Scene* GetScene() const { return m_Scene.get(); }
+    std::shared_ptr<CommonRenderPasses> GetCommonPasses() const { return m_CommonPasses; }
+    bool ApplyCameraPose(const CameraPose& pose);
+    void InvalidateMaterialCaches()
+    {
+        if (m_DeferredLightingPass) m_DeferredLightingPass->ResetBindingCache();
+        if (m_GBufferPass) m_GBufferPass->ResetBindingCache();
+        if (m_ShadowDepthPass) m_ShadowDepthPass->ResetBindingCache();
+        m_BindingCache.Clear();
+    }
 
     virtual bool KeyboardUpdate(int key, int scancode, int action, int mods) override;
     virtual bool MousePosUpdate(double xpos, double ypos) override;

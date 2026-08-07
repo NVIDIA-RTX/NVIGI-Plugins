@@ -4,7 +4,10 @@ The function calling sample, `nvigi.fcall` shows the basics of having an LLM cal
 
 **NOTE**: This sample makes use of a CUDA-based backend, and therefore will not work on non-NVIDIA hardware. This will be fixed in future releases.
 
-Because of the SDK layout, once the components are built they will be under the `_artifacts` tree; in order for the SDK to run an app like the sample, all of these DLLs and the executable must be in the same directory.  We do this by copying the DLLs and EXE into the `bin\x64\Release` directory, and running the app from within that directory, so all plugins are available.
+These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_MODELS>`: the root of the models tree for the SDK plugins, normally `data/nvigi.models`
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
 
 ## Download Required Models
 
@@ -33,23 +36,31 @@ To run `nvigi.fcall` from the command line, take the following steps:
 1. Open a command prompt in `<SDK_ROOT>`
 2. Run the command:
 ```sh
-bin\x64\Release\nvigi.fcall.exe <SDK_MODELS>
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.fcall.exe <SDK_MODELS>
 ```
 3. In a standard layout binary development pack or GitHub source tree, launching from a current working directory of the `<SDK_ROOT>` directory, this is:
 ```sh
-bin\x64\Release\nvigi.fcall.exe data/nvigi.models
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.fcall.exe data/nvigi.models
 ```
+
+## Building the Sample
+
+The sample is built as part of the SDK build process. For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
+
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
 
 ## Run in Debugger
 
-To run `nvigi.fcall` in the debugger, we must ensure that all of the plugins and the `nvigi.fcall.exe` app are copied into one directory, the SDK bin directory.  Then, MSVC's debugger must know to launch the copy, not the original, or it will not find the plugins.  Take the following steps:
+For the general procedure and background, see the [Building and Debugging](BuildingAndDebugging.md) guide. The settings specific to this sample are:
 
-1. One-time setup in the project file (needs to be redone if `_project` is deleted):
-    1. In the MSVC IDE, edit the project config settings for `nvigi/samples/nvigi.fcall`
-    1. Navigate to the "Debugging" settings
-    1. Set "Command" to `<SDK_ROOT>\bin\x64\Release\nvigi.fcall.exe`
-    1. Set "Command Arguments" to `<SDK_MODELS>` (use forward slashes in all cases)
-    1. Set "Working Directory" to `<SDK_ROOT>/bin/x64/Release`
-1. Build the desired non-production config of the SDK; Release is recommended (it is optimized, but contains symbols)
-1. After each (re-)build, re-run `copy_sdk_binaries.bat <cfg>`
-1. The sample can now be run in the debugger.
+| Property | Value |
+|----------|-------|
+| **VS Project** | `nvigi/samples/nvigi.fcall` |
+| **Command** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>\nvigi.fcall.exe` |
+| **Command Arguments** | `data\nvigi.models` |
+| **Working Directory** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>` |
+

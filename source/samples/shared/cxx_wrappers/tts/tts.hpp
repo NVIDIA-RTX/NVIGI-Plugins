@@ -17,12 +17,14 @@
 #include <fstream>
 #include <atomic>
 #include <thread>
+#include <deque>
+#include <utility>
 
 // NVIGI core headers
 #include <nvigi.h>
 #include <nvigi_struct.h>
 #include <nvigi_types.h>
-#include <nvigi_tts.h>
+#include <nvigi_tts_chatterbox.h>
 #include <nvigi_d3d12.h>
 #include <nvigi_vulkan.h>
 
@@ -69,7 +71,7 @@ private:
 using Result = std::expected<void, Error>;
 
 // Audio format constants
-constexpr int kSampleRate = 22050;      // 22.05 kHz
+constexpr int kSampleRate = 24000;      // 24 kHz (Chatterbox output rate)
 constexpr int kBitsPerSample = 16;       // 16-bit PCM
 constexpr int kNumChannels = 1;          // Mono
 
@@ -154,55 +156,43 @@ private:
 };
 
 struct RuntimeConfig {
-    float speed{1.0f};                          // Speech speed (0.5 - 2.0)
-    int min_chunk_size{100};                    // Min chunk size in characters
-    int max_chunk_size{200};                    // Max chunk size in characters
-    int seed{-1};                               // Random seed (-1 = auto)
-    int n_timesteps{16};                        // TTS timesteps (16-32, GGML only)
-    int sampler{1};                             // 0=EULER, 1=DPM++ (GGML only)
-    int dpmpp_order{2};                         // DPM++ order 1-3 (GGML only)
-    bool use_flash_attention{true};             // Enable flash attention (GGML only)
-    std::string_view language{"en"};            // Language code (en, en-us, en-uk, es, de)
-    
+    uint32_t max_new_tokens{768};               // Max tokens to generate per chunk
+    float temperature{0.8f};                    // Sampling temperature
+    int max_words_per_chunk{40};                // Words per text chunk (0 = disable chunking)
+    TTSChatterboxModelType model_type{TTSChatterboxModelType::eTurbo}; // Turbo / Multilingual
+    std::string_view language{"en"};            // Language code (multilingual model only)
+    float cfg_weight{0.5f};                     // Classifier-free guidance weight (multilingual only)
+    int gpu_device{0};                          // GPU device id
+    int n_gpu_layers{99};                       // LLaMA backbone GPU layers
+
     // Builder pattern methods
-    RuntimeConfig& set_speed(float s) {
-        speed = s;
+    RuntimeConfig& set_max_new_tokens(uint32_t n) {
+        max_new_tokens = n;
         return *this;
     }
-    
-    RuntimeConfig& set_chunk_size(int min, int max) {
-        min_chunk_size = min;
-        max_chunk_size = max;
+
+    RuntimeConfig& set_temperature(float t) {
+        temperature = t;
         return *this;
     }
-    
-    RuntimeConfig& set_seed(int s) {
-        seed = s;
+
+    RuntimeConfig& set_max_words_per_chunk(int n) {
+        max_words_per_chunk = n;
         return *this;
     }
-    
-    RuntimeConfig& set_timesteps(int steps) {
-        n_timesteps = steps;
+
+    RuntimeConfig& set_model_type(TTSChatterboxModelType t) {
+        model_type = t;
         return *this;
     }
-    
-    RuntimeConfig& set_sampler(int s) {
-        sampler = s;
-        return *this;
-    }
-    
-    RuntimeConfig& set_dpmpp_order(int order) {
-        dpmpp_order = order;
-        return *this;
-    }
-    
-    RuntimeConfig& set_flash_attention(bool enable) {
-        use_flash_attention = enable;
-        return *this;
-    }
-    
+
     RuntimeConfig& set_language(std::string_view lang) {
         language = lang;
+        return *this;
+    }
+
+    RuntimeConfig& set_cfg_weight(float w) {
+        cfg_weight = w;
         return *this;
     }
 };
@@ -213,8 +203,8 @@ struct ModelConfig {
     std::string_view model_path;                // Path to models directory
     int32_t num_threads{1};                     // Number of threads
     size_t vram_budget_mb{0};                   // VRAM budget in MB (0 = auto)
-    bool warm_up_models{true};                  // Warm up models on creation
-    
+    TTSChatterboxModelType model_type{TTSChatterboxModelType::eTurbo}; // Turbo / Multilingual
+
     ModelConfig& set_threads(int32_t threads) {
         num_threads = threads;
         return *this;
@@ -225,8 +215,8 @@ struct ModelConfig {
         return *this;
     }
     
-    ModelConfig& set_warm_up(bool enable) {
-        warm_up_models = enable;
+    ModelConfig& set_model_type(TTSChatterboxModelType t) {
+        model_type = t;
         return *this;
     }
 };
@@ -234,9 +224,9 @@ struct ModelConfig {
 // Helper function to convert backend string to PluginID
 // Returns null PluginID if backend string is unknown
 inline nvigi::PluginID backend_to_plugin_id(std::string_view backend) {
-    if (backend == "cuda")   return nvigi::plugin::tts::asqflow_ggml::cuda::kId;
-    if (backend == "d3d12")  return nvigi::plugin::tts::asqflow_ggml::d3d12::kId;
-    if (backend == "vulkan") return nvigi::plugin::tts::asqflow_ggml::vulkan::kId;
+    if (backend == "cuda")   return nvigi::plugin::tts::chatterbox::ggml::cuda::kId;
+    if (backend == "d3d12")  return nvigi::plugin::tts::chatterbox::ggml::d3d12::kId;
+    if (backend == "vulkan") return nvigi::plugin::tts::chatterbox::ggml::vulkan::kId;
     return nvigi::PluginID{};  // Invalid/null
 }
 
@@ -248,22 +238,46 @@ inline bool is_valid_backend(std::string_view backend) {
 // Main TTS class implementation
 class Instance {
 public:
-    struct Impl {
-        InferenceInstance* instance{nullptr};
-        ModelConfig config;
-        nvigi::PluginID plugin_id;
-        PFun_nvigiUnloadInterface* unloader;
-        std::mutex mutex;
-        std::vector<std::string> supported_languages;
-    };
-
     // Singleton-like interface management
     struct InterfaceManager {
         static inline ITextToSpeech* itts{nullptr};
-        static inline IPolledInferenceInterface* ipolled{nullptr};
+        static inline nvigi::PluginID plugin_id{};
+        static inline PFun_nvigiUnloadInterface* unloader{nullptr};
         static inline std::mutex mutex;
         static inline int reference_count{0};
         static inline std::string current_backend;
+    };
+
+    struct Impl {
+        InferenceInstance* instance{nullptr};
+        ITextToSpeech* tts_interface{nullptr};
+        ModelConfig config;
+        nvigi::PluginID plugin_id;
+        bool owns_interface_reference{false};
+        std::mutex mutex;
+        std::vector<std::string> supported_languages;
+
+        ~Impl() {
+            if (instance && tts_interface) {
+                tts_interface->destroyInstance(instance);
+                instance = nullptr;
+            }
+
+            if (!owns_interface_reference)
+                return;
+
+            std::lock_guard<std::mutex> lock(InterfaceManager::mutex);
+            owns_interface_reference = false;
+            --InterfaceManager::reference_count;
+            if (InterfaceManager::reference_count == 0) {
+                if (InterfaceManager::unloader && InterfaceManager::itts)
+                    InterfaceManager::unloader(InterfaceManager::plugin_id, InterfaceManager::itts);
+                InterfaceManager::itts = nullptr;
+                InterfaceManager::plugin_id = {};
+                InterfaceManager::unloader = nullptr;
+                InterfaceManager::current_backend.clear();
+            }
+        }
     };
 
     static std::expected<std::unique_ptr<Instance>, Error> create(
@@ -276,7 +290,7 @@ public:
         std::source_location loc = std::source_location::current()
     ) {
         auto instance = std::unique_ptr<Instance>(new Instance());
-        instance->impl_ = std::make_unique<Impl>();
+        instance->impl_ = std::make_shared<Impl>();
         
         // Check for valid backend
         if (!is_valid_backend(config.backend)) {
@@ -286,7 +300,6 @@ public:
             ));
         }
 
-        instance->impl_->unloader = unloader;
         instance->impl_->plugin_id = backend_to_plugin_id(config.backend);
 
         // Initialize singleton interfaces if not already done or if backend changed
@@ -318,30 +331,25 @@ public:
                             config.backend, loc.file_name(), loc.line())
                     ));
                 }
-                
-                // Get polled interface
-                result = nvigiGetInterfaceDynamic(
-                    instance->impl_->plugin_id,
-                    &InterfaceManager::ipolled,
-                    loader
-                );
 
-                if (!InterfaceManager::ipolled) {
-                    return std::unexpected(Error(
-                        std::format("Failed to get polled interface for backend '{}' at {}:{}",
-                            config.backend, loc.file_name(), loc.line())
-                    ));
-                }
-                
+                // Chatterbox delivers results exclusively through the inference callback
+                // (see nvigi_ai.h: callback OR IPolledInferenceInterface). It does not
+                // register a polled interface, so the wrapper drives async generation via
+                // the callback and buffers chunks for non-blocking polling (see AsyncOperation).
+
+                InterfaceManager::plugin_id = instance->impl_->plugin_id;
+                InterfaceManager::unloader = unloader;
                 InterfaceManager::current_backend = std::string(config.backend);
             }
             
             InterfaceManager::reference_count++;
+            instance->impl_->tts_interface = InterfaceManager::itts;
+            instance->impl_->owns_interface_reference = true;
         }
 
         // Chain parameters
         CommonCreationParameters common{};
-        TTSCreationParameters tts_params{};
+        TTSChatterboxCreationParameters tts_params{};
         D3D12Parameters d3d12params{};
         VulkanParameters vkparams{};
         
@@ -356,7 +364,7 @@ public:
         common.vramBudgetMB = config.vram_budget_mb;
         common.modelGUID = config.guid.data();
 
-        tts_params.warmUpModels = config.warm_up_models;
+        tts_params.modelType = config.model_type;
         
         // Set D3D12 specific parameters
         d3d12params.device = d3d12_config.device;
@@ -382,17 +390,8 @@ public:
         vkparams.freeMemoryCallback = vulkan_config.free_memory_callback;
 
         // Get capabilities to retrieve supported languages
-        nvigi::TTSCapabilitiesAndRequirements* caps{};
-        if (NVIGI_FAILED(result, getCapsAndRequirements(InterfaceManager::itts, tts_params, &caps))) {
-            std::lock_guard<std::mutex> lock(InterfaceManager::mutex);
-            InterfaceManager::reference_count--;
-            if (InterfaceManager::reference_count == 0) {
-                instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::itts);
-                instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::ipolled);
-                InterfaceManager::itts = nullptr;
-                InterfaceManager::ipolled = nullptr;
-                InterfaceManager::current_backend.clear();
-            }
+        nvigi::TTSChatterboxCapabilitiesAndRequirements* caps{};
+        if (NVIGI_FAILED(result, getCapsAndRequirements(instance->impl_->tts_interface, tts_params, &caps))) {
             return std::unexpected(Error("Failed to get TTS capabilities"));
         }
 
@@ -403,69 +402,139 @@ public:
             }
         }
 
-        auto creation_result = InterfaceManager::itts->createInstance(
+        auto creation_result = instance->impl_->tts_interface->createInstance(
             tts_params,
             &instance->impl_->instance
         );
         
         if (creation_result != kResultOk || !instance->impl_->instance) {
-            // Decrement reference count on failure
-            std::lock_guard<std::mutex> lock(InterfaceManager::mutex);
-            InterfaceManager::reference_count--;
-            if (InterfaceManager::reference_count == 0) {
-                instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::itts);
-                instance->impl_->unloader(instance->impl_->plugin_id, InterfaceManager::ipolled);
-                InterfaceManager::itts = nullptr;
-                InterfaceManager::ipolled = nullptr;
-                InterfaceManager::current_backend.clear();
-            }
             return std::unexpected(Error("Failed to create TTS inference instance"));
         }
         
         return instance;
     }
 
-    ~Instance() {
-        if (impl_) {
-            if (impl_->instance) {
-                InterfaceManager::itts->destroyInstance(impl_->instance);
-            }
-            
-            // Decrement reference count and release interfaces if needed
-            std::lock_guard<std::mutex> lock(InterfaceManager::mutex);
-            InterfaceManager::reference_count--;
-            if (InterfaceManager::reference_count == 0) {
-                // Release interfaces when all instances are destroyed
-                impl_->unloader(impl_->plugin_id, InterfaceManager::itts);
-                impl_->unloader(impl_->plugin_id, InterfaceManager::ipolled);
-                InterfaceManager::itts = nullptr;
-                InterfaceManager::ipolled = nullptr;
-                InterfaceManager::current_backend.clear();
-            }
-        }
-    }
+    ~Instance() = default;
 
     // Context for async operations
     struct AsyncContext {
+        // Keep the inference instance and loaded plugin interface alive until this
+        // context has synchronously stopped its worker.
+        std::shared_ptr<Impl> owner;
         InferenceExecutionContext ctx;
         InferenceDataSlotArray inputs;
         std::vector<InferenceDataSlot> slots;
-        TTSASqFlowRuntimeParameters runtime_params;
+        TTSChatterboxRuntimeParameters runtime_params;
         std::vector<CpuData> cpu_data;  // Store CpuData objects to keep them alive
         std::vector<InferenceDataText> slot_data;
         std::string text_copy;
         std::string end_stream_copy;
-        std::string target_spec_copy;
+        std::string speaker_json_copy;
         std::string language_copy;
+
+        // Callback-driven streaming bridge.
+        // Chatterbox runs evaluateAsync() on an NVIGI-managed thread and delivers each
+        // audio chunk through the inference callback. The callback (running on that
+        // background thread) pushes chunks here; AsyncOperation drains them from the
+        // polling thread, preserving the wrapper's non-blocking polled API.
+        std::mutex stream_mutex;
+        std::deque<std::pair<std::vector<int16_t>, ExecutionState>> stream_queue;
+        std::atomic<bool> stream_done{false};
+        std::atomic<bool> stream_failed{false};
+        std::atomic<bool> cancel_requested{false};
+
+        std::mutex lifecycle_mutex;
+        bool evaluation_started{false};
+        bool worker_stopped{false};
+
+        ~AsyncContext() {
+            (void)cancel_and_wait();
+        }
+
+        void mark_started() {
+            std::lock_guard<std::mutex> lock(lifecycle_mutex);
+            evaluation_started = true;
+            worker_stopped = false;
+        }
+
+        nvigi::Result cancel_and_wait() noexcept {
+            std::unique_lock<std::mutex> lock(lifecycle_mutex);
+            if (!evaluation_started || worker_stopped)
+                return kResultOk;
+
+            cancel_requested.store(true, std::memory_order_release);
+            if (!ctx.instance || !ctx.instance->cancelAsyncEvaluation)
+                return kResultNoImplementation;
+
+            // Chatterbox guarantees that cancellation returns only after its worker
+            // and final callback can no longer access this context.
+            const auto result = ctx.instance->cancelAsyncEvaluation(&ctx);
+            evaluation_started = false;
+            worker_stopped = true;
+            stream_done.store(true, std::memory_order_release);
+            return result;
+        }
     };
+
+    // Inference callback installed on the async execution context. Invoked by NVIGI on a
+    // background thread; copies the audio chunk and enqueues it for the polling thread.
+    static InferenceExecutionState async_stream_callback(
+        const InferenceExecutionContext* ctx,
+        InferenceExecutionState state,
+        void* data
+    ) {
+        auto* actx = static_cast<AsyncContext*>(data);
+        if (!actx) return state;
+
+        ExecutionState wrapper_state = ExecutionState::Invalid;
+        if (state == kInferenceExecutionStateDataPending) wrapper_state = ExecutionState::DataPending;
+        else if (state == kInferenceExecutionStateDataPartial) wrapper_state = ExecutionState::DataPartial;
+        else if (state == kInferenceExecutionStateDone) wrapper_state = ExecutionState::Done;
+
+        std::vector<int16_t> chunk;
+        if (ctx && ctx->outputs) {
+            const InferenceDataAudio* audio_data{};
+            if (ctx->outputs->findAndValidateSlot(kTTSDataSlotGeneratedAudio, &audio_data) && audio_data) {
+                CpuData* cpu_buffer = castTo<CpuData>(audio_data->audio);
+                if (cpu_buffer && cpu_buffer->buffer && cpu_buffer->sizeInBytes > 0) {
+                    const int16_t* samples = reinterpret_cast<const int16_t*>(cpu_buffer->buffer);
+                    size_t num_samples = cpu_buffer->sizeInBytes / sizeof(int16_t);
+                    chunk.assign(samples, samples + num_samples);
+                }
+            }
+        }
+
+        if (!chunk.empty() || state == kInferenceExecutionStateDone) {
+            std::scoped_lock lock(actx->stream_mutex);
+            actx->stream_queue.emplace_back(std::move(chunk), wrapper_state);
+        }
+
+        if (state == kInferenceExecutionStateDone) {
+            actx->stream_done.store(true);
+        } else if (state == kInferenceExecutionStateInvalid) {
+            actx->stream_failed.store(true);
+            actx->stream_done.store(true);
+        }
+
+        if (actx->cancel_requested.load()) {
+            return kInferenceExecutionStateCancel;
+        }
+        return state;
+    }
 
     // Generate speech from text (blocking)
     Result generate(
         std::string_view text,
-        std::string_view target_spectrogram_path,
+        std::string_view speaker_json_path,
         const RuntimeConfig& config = {},
         std::function<ExecutionState(const int16_t*, size_t, ExecutionState)> callback = nullptr
     ) {
+        if (!callback) {
+            return std::unexpected(Error(
+                "TTS generate() requires a callback to receive generated audio; "
+                "pass a no-op callback explicitly if the audio should be discarded"));
+        }
+
         std::lock_guard<std::mutex> lock(impl_->mutex);
 
         // Callback implementation
@@ -473,9 +542,15 @@ public:
                     InferenceExecutionState state, void* data) -> InferenceExecutionState {
             auto* callback = static_cast<std::function<ExecutionState(const int16_t*, size_t, ExecutionState)>*>(data);
             if (callback && ctx && ctx->outputs) {
-                const InferenceDataByteArray* audio_data{};
-                if (ctx->outputs->findAndValidateSlot(kTTSDataSlotOutputAudio, &audio_data)) {
-                    CpuData* cpu_buffer = castTo<CpuData>(audio_data->bytes);
+                const InferenceDataAudio* audio_data{};
+                if (ctx->outputs->findAndValidateSlot(kTTSDataSlotGeneratedAudio, &audio_data) && audio_data) {
+                    CpuData* cpu_buffer = castTo<CpuData>(audio_data->audio);
+                    if (!cpu_buffer || !cpu_buffer->buffer || cpu_buffer->sizeInBytes == 0) {
+                        return state;
+                    }
+                    if (cpu_buffer->sizeInBytes % sizeof(int16_t) != 0) {
+                        return kInferenceExecutionStateInvalid;
+                    }
                     const int16_t* samples = reinterpret_cast<const int16_t*>(cpu_buffer->buffer);
                     size_t num_samples = cpu_buffer->sizeInBytes / sizeof(int16_t);
                     
@@ -502,35 +577,34 @@ public:
         };
 
         InferenceExecutionContext ctx{};
-        TTSASqFlowRuntimeParameters runtime{};
-        runtime.speed = config.speed;
-        runtime.minChunkSize = config.min_chunk_size;
-        runtime.maxChunkSize = config.max_chunk_size;
-        runtime.seed = config.seed;
-        runtime.n_timesteps = config.n_timesteps;
-        runtime.sampler = config.sampler;
-        runtime.dpmpp_order = config.dpmpp_order;
-        runtime.use_flash_attention = config.use_flash_attention;
-        runtime.language = config.language.data();
+        std::string speaker_json(speaker_json_path);
+        std::string language_str(config.language);
+        TTSChatterboxRuntimeParameters runtime{};
+        runtime.max_new_tokens = config.max_new_tokens;
+        runtime.temperature = config.temperature;
+        runtime.maxWordsPerChunk = config.max_words_per_chunk;
+        runtime.modelType = config.model_type;
+        runtime.cfg_weight = config.cfg_weight;
+        runtime.gpu_device = config.gpu_device;
+        runtime.n_gpu_layers = config.n_gpu_layers;
+        runtime.speaker_json_path = speaker_json.c_str();
+        runtime.language_id = (config.model_type == TTSChatterboxModelType::eMultilingual && !language_str.empty())
+            ? language_str.c_str() : nullptr;
 
         ctx.runtimeParameters = runtime;
         ctx.instance = impl_->instance;
 
-        // Setup input data
+        // Setup input data (single text slot; speaker comes from runtime params)
         InferenceDataTextSTLHelper text_data(text.data());
-        InferenceDataTextSTLHelper target_spec_data(target_spectrogram_path.data());
-        
+
         std::vector<InferenceDataSlot> slots = {
-            {kTTSDataSlotInputText, text_data},
-            {kTTSDataSlotInputTargetSpectrogramPath, target_spec_data}
+            {kTTSDataSlotPrompt, text_data}
         };
         InferenceDataSlotArray inputs{slots.size(), slots.data()};
         ctx.inputs = &inputs;
 
-        if (callback) {
-            ctx.callback = cb;
-            ctx.callbackUserData = &callback;
-        }
+        ctx.callback = cb;
+        ctx.callbackUserData = &callback;
 
         auto result = impl_->instance->evaluate(&ctx);
         if (result != kResultOk) {
@@ -554,25 +628,16 @@ public:
         // Check current state (non-blocking)
         State get_state() const {
             if (!context_) return State::Failed;
-            
-            InferenceExecutionState exec_state = kInferenceExecutionStateInvalid;
-            auto result = ipolled_->getResults(&context_->ctx, false, &exec_state);
-            
-            if (result == kResultNotReady) {
-                return first_poll_ ? State::Pending : State::Running;
+            if (is_failed_) return State::Failed;
+            if (is_complete_) return State::Completed;
+
+            {
+                std::scoped_lock lock(context_->stream_mutex);
+                if (!context_->stream_queue.empty()) return State::HasResults;
             }
-            
-            if (result == kResultOk) {
-                if (exec_state == kInferenceExecutionStateDone) {
-                    return State::Completed;
-                }
-                else if (exec_state == kInferenceExecutionStateInvalid) {
-                    return State::Failed;
-                }
-                return State::HasResults;
-            }
-            
-            return State::Failed;
+            if (context_->stream_failed.load()) return State::Failed;
+            if (context_->stream_done.load()) return State::Completed;
+            return first_poll_ ? State::Pending : State::Running;
         }
 
         // Result returned from try_get_results
@@ -584,105 +649,75 @@ public:
         // Try to get available results without blocking
         std::optional<Result> try_get_results() {
             if (!context_ || is_complete_) return std::nullopt;
-            
-            InferenceExecutionState exec_state = kInferenceExecutionStateInvalid;
-            auto result = ipolled_->getResults(&context_->ctx, false, &exec_state);
-            
+
             first_poll_ = false;
-            
-            if (result == kResultNotReady) {
+
+            std::vector<int16_t> audio;
+            ExecutionState wrapper_state = ExecutionState::Invalid;
+            bool have_chunk = false;
+            {
+                std::scoped_lock lock(context_->stream_mutex);
+                if (!context_->stream_queue.empty()) {
+                    audio = std::move(context_->stream_queue.front().first);
+                    wrapper_state = context_->stream_queue.front().second;
+                    context_->stream_queue.pop_front();
+                    have_chunk = true;
+                }
+            }
+
+            if (!have_chunk) {
+                // Nothing queued: surface a terminal state once the background job ends.
+                if (context_->stream_failed.load()) {
+                    is_failed_ = true;
+                    is_complete_ = true;
+                    return Result{ {}, ExecutionState::Invalid };
+                }
+                if (context_->stream_done.load()) {
+                    is_complete_ = true;
+                    return Result{ {}, ExecutionState::Done };
+                }
                 return std::nullopt; // No results yet
             }
-            
-            if (result == kResultOk && context_->ctx.outputs) {
-                std::vector<int16_t> audio;
-                const InferenceDataByteArray* audio_data{};
-                if (context_->ctx.outputs->findAndValidateSlot(kTTSDataSlotOutputAudio, &audio_data)) {
-                    CpuData* cpu_buffer = castTo<CpuData>(audio_data->bytes);
-                    const int16_t* samples = reinterpret_cast<const int16_t*>(cpu_buffer->buffer);
-                    size_t num_samples = cpu_buffer->sizeInBytes / sizeof(int16_t);
-                    
-                    audio.assign(samples, samples + num_samples);
-                    
-                    // Accumulate audio
-                    if (audio_buffer_) {
-                        audio_buffer_->insert(audio_buffer_->end(), audio.begin(), audio.end());
-                    }
-                }
-                
-                // Convert internal state to wrapper enum
-                ExecutionState wrapper_state = ExecutionState::Invalid;
-                if (exec_state == kInferenceExecutionStateDataPending) {
-                    wrapper_state = ExecutionState::DataPending;
-                } else if (exec_state == kInferenceExecutionStateDataPartial) {
-                    wrapper_state = ExecutionState::DataPartial;
-                } else if (exec_state == kInferenceExecutionStateDone) {
-                    wrapper_state = ExecutionState::Done;
-                    is_complete_ = true;
-                } else if (exec_state == kInferenceExecutionStateInvalid) {
-                    wrapper_state = ExecutionState::Invalid;
-                    is_failed_ = true;
-                }
-                
-                // Handle cancellation
-                InferenceExecutionState state_to_release = exec_state;
-                if (cancel_requested_) {
-                    state_to_release = kInferenceExecutionStateCancel;
-                    is_complete_ = true;
-                    wrapper_state = ExecutionState::Cancel;
-                    cancel_requested_ = false;
-                }
-                
-                ipolled_->releaseResults(&context_->ctx, state_to_release);
-                return Result{ std::move(audio), wrapper_state };
+
+            // Accumulate audio
+            if (audio_buffer_ && !audio.empty()) {
+                audio_buffer_->insert(audio_buffer_->end(), audio.begin(), audio.end());
             }
-            
-            return std::nullopt;
-        }
 
-        // Request cancellation of the async operation
-        // 
-        // This calls the cancelAsyncEvaluation API which blocks until cancellation completes.
-        // If that succeeds, the operation is fully cancelled and cleaned up.
-        // Otherwise, you should continue calling try_get_results() until is_complete() returns true.
-        void cancel() {
-            if (!context_ || is_complete_) return;
-            
-            // Set cancel_requested first for the fallback polling path
-            cancel_requested_ = true;
-
-            // Call the explicit cancelAsyncEvaluation API on the instance
-            // This interrupts the inference loop as early as possible and handles all cleanup
-            if (context_->ctx.instance && context_->ctx.instance->cancelAsyncEvaluation) {
-                // Set is_complete_ BEFORE calling cancelAsyncEvaluation to prevent
-                // concurrent try_get_results() from interfering during the blocking call
+            if (wrapper_state == ExecutionState::Done) {
                 is_complete_ = true;
-                
-                auto result = context_->ctx.instance->cancelAsyncEvaluation(&context_->ctx);
-
-                if (result == kResultOk) {
-                    // Cancel succeeded - cleanup already handled
-                    cancel_requested_ = false;
-                    return;
-                }
-                
-                // Failed - restore state and fall through to polling approach
-                is_complete_ = false;
-                // If kResultNoImplementation, no async job was running, fall through to polling approach
+            } else if (wrapper_state == ExecutionState::Invalid) {
+                is_failed_ = true;
+                is_complete_ = true;
             }
 
-            // Fallback: try to send cancel signal immediately via non-blocking poll
-            // This is used if cancelAsyncEvaluation is not available or returned kResultNoImplementation
-            InferenceExecutionState exec_state = kInferenceExecutionStateInvalid;
-            auto poll_result = ipolled_->getResults(&context_->ctx, false, &exec_state);
-            
-            if (poll_result == kResultOk) {
-                // Got a result, send cancel signal immediately
-                ipolled_->releaseResults(&context_->ctx, kInferenceExecutionStateCancel);
+            // Handle cancellation requested while results were already queued.
+            if (cancel_requested_) {
+                wrapper_state = ExecutionState::Cancel;
                 is_complete_ = true;
                 cancel_requested_ = false;
             }
-            // If kResultNotReady, the cancel will be sent on next try_get_results()
+
+            return Result{ std::move(audio), wrapper_state };
+        }
+
+        ~AsyncOperation() noexcept {
+            release();
+        }
+
+        // Request cancellation and block until the plugin can no longer use the
+        // execution context or callback user data.
+        void cancel() {
+            auto context = context_;
+            if (!context)
+                return;
+
+            context->cancel_requested.store(true, std::memory_order_release);
+            cancel_requested_.store(true);
+            const auto result = context->cancel_and_wait();
+            cancel_requested_.store(false);
+            is_complete_.store(true);
+            is_failed_.store(result != kResultOk);
         }
 
         // Check if operation is complete
@@ -710,38 +745,44 @@ public:
         }
 
         // Reset/clear the operation
-        void reset() {
-            context_.reset();
-            audio_buffer_.reset();
-            is_complete_ = true;
-            is_failed_ = false;
-            cancel_requested_ = false;
+        void reset() noexcept {
+            release();
+            is_complete_.store(true);
+            is_failed_.store(false);
+            first_poll_.store(false);
+            cancel_requested_.store(false);
         }
 
         // Move constructor (public for std::expected compatibility)
         AsyncOperation(AsyncOperation&& other) noexcept
-            : ipolled_(other.ipolled_)
-            , context_(std::move(other.context_))
+            : context_(std::move(other.context_))
             , audio_buffer_(std::move(other.audio_buffer_))
             , is_complete_(other.is_complete_.load())
             , is_failed_(other.is_failed_.load())
             , first_poll_(other.first_poll_.load())
             , cancel_requested_(other.cancel_requested_.load())
         {
-            other.ipolled_ = nullptr;
+            other.is_complete_.store(true);
+            other.is_failed_.store(false);
+            other.first_poll_.store(false);
+            other.cancel_requested_.store(false);
         }
         
         // Move assignment (public for std::expected compatibility)
         AsyncOperation& operator=(AsyncOperation&& other) noexcept {
             if (this != &other) {
-                ipolled_ = other.ipolled_;
+                release();
                 context_ = std::move(other.context_);
                 audio_buffer_ = std::move(other.audio_buffer_);
                 is_complete_.store(other.is_complete_.load());
                 is_failed_.store(other.is_failed_.load());
                 first_poll_.store(other.first_poll_.load());
                 cancel_requested_.store(other.cancel_requested_.load());
-                other.ipolled_ = nullptr;
+
+                other.is_complete_.store(true);
+                other.is_failed_.store(false);
+                other.first_poll_.store(false);
+                other.cancel_requested_.store(false);
             }
             return *this;
         }
@@ -752,13 +793,20 @@ public:
 
     private:
         friend class Instance;
+
+        void release() noexcept {
+            auto context = std::move(context_);
+            if (context) {
+                context->cancel_requested.store(true, std::memory_order_release);
+                (void)context->cancel_and_wait();
+            }
+            audio_buffer_.reset();
+        }
         
         AsyncOperation(
-            IPolledInferenceInterface* ipolled,
             std::shared_ptr<AsyncContext> context,
             std::shared_ptr<std::vector<int16_t>> audio_buffer
-        ) : ipolled_(ipolled)
-          , context_(std::move(context))
+        ) : context_(std::move(context))
           , audio_buffer_(std::move(audio_buffer))
           , is_complete_(false)
           , is_failed_(false)
@@ -766,7 +814,6 @@ public:
           , cancel_requested_(false)
         {}
 
-        IPolledInferenceInterface* ipolled_;
         std::shared_ptr<AsyncContext> context_;
         std::shared_ptr<std::vector<int16_t>> audio_buffer_;
         std::atomic<bool> is_complete_;
@@ -778,68 +825,83 @@ public:
     // Generate speech asynchronously (non-blocking)
     std::expected<AsyncOperation, Error> generate_async(
         std::string_view text,
-        std::string_view target_spectrogram_path,
+        std::string_view speaker_json_path,
         const RuntimeConfig& config = {}
     ) {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (!impl_->instance || !impl_->instance->cancelAsyncEvaluation) {
+            return std::unexpected(Error(
+                "TTS async generation requires blocking cancelAsyncEvaluation support"));
+        }
         
         // Create async context
         auto context = std::make_shared<AsyncContext>();
+        context->owner = impl_;
         auto audio_buffer = std::make_shared<std::vector<int16_t>>();
         
         // Store copies of input data
         context->text_copy = std::string(text);
-        context->target_spec_copy = std::string(target_spectrogram_path);
+        context->speaker_json_copy = std::string(speaker_json_path);
         context->language_copy = std::string(config.language);
         
         // Setup runtime parameters
-        context->runtime_params.speed = config.speed;
-        context->runtime_params.minChunkSize = config.min_chunk_size;
-        context->runtime_params.maxChunkSize = config.max_chunk_size;
-        context->runtime_params.seed = config.seed;
-        context->runtime_params.n_timesteps = config.n_timesteps;
-        context->runtime_params.sampler = config.sampler;
-        context->runtime_params.dpmpp_order = config.dpmpp_order;
-        context->runtime_params.use_flash_attention = config.use_flash_attention;
-        context->runtime_params.language = context->language_copy.c_str();
+        context->runtime_params.max_new_tokens = config.max_new_tokens;
+        context->runtime_params.temperature = config.temperature;
+        context->runtime_params.maxWordsPerChunk = config.max_words_per_chunk;
+        context->runtime_params.modelType = config.model_type;
+        context->runtime_params.cfg_weight = config.cfg_weight;
+        context->runtime_params.gpu_device = config.gpu_device;
+        context->runtime_params.n_gpu_layers = config.n_gpu_layers;
+        context->runtime_params.speaker_json_path = context->speaker_json_copy.c_str();
+        context->runtime_params.language_id = (config.model_type == TTSChatterboxModelType::eMultilingual && !context->language_copy.empty())
+            ? context->language_copy.c_str() : nullptr;
         
         context->ctx.runtimeParameters = context->runtime_params;
-        context->ctx.instance = impl_->instance;
-        
+        context->ctx.instance = context->owner->instance;
+
+        // Chatterbox delivers audio chunks through the callback (it has no polled interface).
+        // Install our bridging callback so chunks are buffered for non-blocking polling.
+        context->ctx.callback = &Instance::async_stream_callback;
+        context->ctx.callbackUserData = context.get();
+
         context->end_stream_copy = std::string(END_PROMPT_ASYNC);
 
-        // Setup input data
-        context->cpu_data.reserve(3);
-        context->slot_data.reserve(3);
+        // Setup input data (single text slot; speaker comes from runtime params)
+        context->cpu_data.reserve(2);
+        context->slot_data.reserve(2);
         context->cpu_data.emplace_back(context->text_copy.size() + 1, context->text_copy.data());
-        context->slot_data.emplace_back(context->cpu_data.back());
-        context->cpu_data.emplace_back(context->target_spec_copy.size() + 1, context->target_spec_copy.data());  
         context->slot_data.emplace_back(context->cpu_data.back());
         context->cpu_data.emplace_back(context->end_stream_copy.size() + 1, context->end_stream_copy.data());
         context->slot_data.emplace_back(context->cpu_data.back());
 
         context->slots = {
-            {kTTSDataSlotInputText, context->slot_data[0]},
-            {kTTSDataSlotInputTargetSpectrogramPath, context->slot_data[1]}
+            {kTTSDataSlotPrompt, context->slot_data[0]}
         };
         context->inputs = { context->slots.size(), context->slots.data() };
         context->ctx.inputs = &context->inputs;
         
         // Start async evaluation with the text
-        auto result = impl_->instance->evaluateAsync(&context->ctx);
+        auto result = context->owner->instance->evaluateAsync(&context->ctx);
         if (result != kResultOk) {
             return std::unexpected(Error("Failed to start async speech generation"));
         }
+        context->mark_started();
         
         // Send END_PROMPT_ASYNC to signal end of stream
-        context->slots[0] = {kTTSDataSlotInputText, context->slot_data[2] };
+        context->slots[0] = {kTTSDataSlotPrompt, context->slot_data[1] };
         
-        result = impl_->instance->evaluateAsync(&context->ctx);
+        result = context->owner->instance->evaluateAsync(&context->ctx);
         if (result != kResultOk) {
+            context->cancel_requested.store(true, std::memory_order_release);
+            const auto cleanupResult = context->cancel_and_wait();
+            if (cleanupResult != kResultOk) {
+                return std::unexpected(Error(
+                    "Failed to send END_PROMPT_ASYNC marker; async cancellation also reported an error"));
+            }
             return std::unexpected(Error("Failed to send END_PROMPT_ASYNC marker"));
         }
         
-        return AsyncOperation(InterfaceManager::ipolled, context, audio_buffer);
+        return AsyncOperation(context, audio_buffer);
     }
 
     // Get list of supported languages
@@ -849,7 +911,7 @@ public:
 
 private:
     Instance() = default;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
 
 } // namespace nvigi::tts

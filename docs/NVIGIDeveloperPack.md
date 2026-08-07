@@ -17,7 +17,7 @@ The supported cloud models in this release include:
 
 | Plugin | Model Name | GUID | URL |
 | ------ | ---------- | ---- | --- |
-| nvigi.plugin.gpt.cloud.rest | Llama3.2 3b Instruct | 01F43B70-CE23-42CA-9606-74E80C5ED0B6 | https://integrate.api.nvidia.com/v1/chat/completions |
+| nvigi.plugin.gpt.cloud.rest | Llama3.1 8b Instruct | 40EE38B1-D89E-4B5C-A85C-B82FAB7541B9 | https://integrate.api.nvidia.com/v1/chat/completions |
 | | Nemotron Mini 4B | 8E31808B-C182-4016-9ED8-64804FF5B40D | https://integrate.api.nvidia.com/v1/chat/completions |
 | | gpt-3.5-turbo | E9102ACB-8CD8-4345-BCBF-CCF6DC758E58 | https://api.openai.com/v1/chat/completions | 
 
@@ -25,8 +25,8 @@ The supported cloud models in this release include:
 
 | Plugin | Model Name | GUID | Source |
 | ------ | ---------- | ---- | ------ |
-| nvigi.plugin.tts.asqflow-ggml | Riva Magpie-TTS-Flow (Q4) | 3D52FDC0-5B6D-48E1-B108-84D308818602 | Model in pack |
-| | Riva Magpie-TTS-Flow (FP16) | 16EEB8EA-55A8-4F40-BECE-CE995AF44101 | Model in pack |
+| nvigi.plugin.tts.chatterbox-ggml | Chatterbox Turbo (English) | 019BD494-0D97-7223-B9D5-C9286933B8B7 | Model in pack |
+| | Chatterbox Multilingual (23 langs) | A60EB5CF-9551-4B86-865B-CDC3CDBE61C4 | Model in pack |
 
 ### Manually-Downloadable, Public Models
 
@@ -54,7 +54,7 @@ To gain access to the following models, contact your NVIDIA Developer Relations 
 
 The main documentation for using the pack includes:
 
-- [Samples](Samples)
+- [Samples](SamplesBasic.md)
 	- The best "starting" doc, as the sample is provided pre-compiled and ready-to-run.  It describes how to run, recompile, and debug in the sample, which shows both speech recognition and LLMs for text interaction.
 - `nvigi_core`
 	- Detailed documentation on the components of the NVIGI core library, including:
@@ -64,33 +64,34 @@ The main documentation for using the pack includes:
 		- A detailed document on how advanced applications can assist in causing GPU AI work to be best scheduled along with 3D work
     - [Multi-GPU Guide](nvigi_core/docs/RunningOnMultipleGPUs)
 		- A detailed document on how advanced applications can select the GPUs to use for AI workloads, and how to run on multiple GPUs with supported plugins.
-- [Plugin SDK Guide](Plugins)
+- [Plugin SDK Guide](Plugins.md)
 	- The core documentation for getting started with the details of the AI plguins.  This describes how to run a set of much more minimal samples and how to run the samples in the debugger.
 	- Detailed documentation on the components of the SDK plugins, including:
-    - [ASR Whisper Plugins Programming Guide](ProgrammingGuideASRWhisper)
+    - [ASR Whisper Plugins Programming Guide](ProgrammingGuideASRWhisper.md)
 		- Detailed docs on how to program for the speech recognition plugins
-    - [Embedding Plugin Programming Guide](ProgrammingGuideEmbed)
+    - [Embedding Plugin Programming Guide](ProgrammingGuideEmbed.md)
 		- Detailed documentation on how to program for the Embedding plugins
-    - [GPT Plugins Programming Guide](ProgrammingGuideGPT)
+    - [GPT Plugins Programming Guide](ProgrammingGuideGPT.md)
 		- Detailed documentation on how to program for the GPT/LLM plugins
-	- [TTS  Riva Magpie-TTS-Flow (was ASquaredFlow) Plugin Programming Guide](ProgrammingGuideTTSASqFlow.md)
-		- Detailed documentation on how to program for using the  Riva Magpie-TTS-Flow model via the TTS AsqFlow plugin
+	- [TTS Chatterbox Plugin Programming Guide](ProgrammingGuideTTSChatterbox.md)
+		- Detailed documentation on how to program for the Chatterbox TTS plugin (Turbo and Multilingual models)
 
 ## Contents of the Developer Pack
 
+These instructions use the following path placeholder, which refers to a location that differs between a binary developer pack and a GitHub source tree:
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
+
 The pack consists of:
-- **AI Plugins:** `include` and `bin/x64/Release`
-	- The headers (`include`) and DLLs (`bin/x64/Release`) that comprise the AI Plugin functionalities such as ASR, GPT, and Embedding.
-- **Command-line Samples:** `source/samples` and `bin/x64/Release`
-	- Basic, precompiled command-line samples(basic, fcall, pipeline, rag, reload) that run a sequence of AI workloads
-- **3D Sample:** `source/samples/nvigi.3d` and `bin/x64/Release`
+- **AI Plugins:** `include` and `bin/<SDK_PLATFORM>/Release`
+	- The headers (`include`) and DLLs (`bin/<SDK_PLATFORM>/Release`) that comprise the AI Plugin functionalities such as ASR, GPT, and Embedding.
+- **Command-line Samples:** `source/samples` and `bin/<SDK_PLATFORM>/Release`
+	- Basic, precompiled command-line samples(basic, fcall, rag, reload) that run a sequence of AI workloads
+- **3D Sample:** `source/samples/nvigi.3d` and `bin/<SDK_PLATFORM>/Release`
 	- A precompiled, runnable 3D+GUI sample that allows easy experimentation with components of the SDK, including speech input and text input to an LLM
 - **Core:** `nvigi_core`
 	- The NVIGI Core components, including the headers, libraries and DLLs that make up the main functionality of NVIGI and basic documentation on the core architecture
 - **Models:** `data/nvigi.models`
-	- AI Models for use with the above, including:
-		- Llama-3 GPT LLM, downloadable manually
-		- Whisper Speech Recognition, downloadable manually
+	- AI model configuration files and model data for all supported plugins, organised into three categories as described above: cloud-configured models, SDK-included models (ready to use without additional downloads), and manually-downloadable models.  See the model tables above for the complete listing.
 - **Data:** `data/nvigi.test`
 	- Basic AI Test Data, including:
 		- A WAV file for use as input to speech recognition in the command-line sample

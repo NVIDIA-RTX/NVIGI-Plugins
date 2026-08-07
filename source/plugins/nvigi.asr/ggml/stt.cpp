@@ -1449,6 +1449,11 @@ Result nvigiPluginGetInfo(nvigi::framework::IFramework* framework, nvigi::plugin
     framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
     ctx.isystem = nullptr;
 
+    // ggml plugin - add system requirements
+#ifndef NVIGI_ARM64
+    info.minSystemFlags |= SystemFlags::eAVX2;
+#endif
+
     return kResultOk;
 }
 

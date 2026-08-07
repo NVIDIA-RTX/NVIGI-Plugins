@@ -22,26 +22,41 @@ See the top-level documentation that shipped with your development pack for info
 
 > NOTE: Other code-capable models may work. Models with strong instruction-following and code generation abilities tend to perform best.
 
-### How to Run
+These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:
+- `<SDK_ROOT>`: the root of the SDK Plugins tree, which contains the `bin` directory for the SDK.
+- `<SDK_PLATFORM>`: the target CPU architecture.  See [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms.
 
-Because of the SDK layout, once the components are built they will be under the `_artifacts` tree; in order for the SDK to run an app like the sample, all of these DLLs and the executable must be in the same directory. We do this by copying the DLLs and EXE into the `bin\x64\Release` directory, and running the app from within that directory, so all plugins are available.
+### How to Run
 
 **From Command Line:**
 
 1. Open a command prompt in `<SDK_ROOT>`
 2. Run:
 ```sh
-bin\x64\Release\nvigi.codeagentlua.exe data/nvigi.models data/nvigi.test/nvigi.codeagentlua/codeagent_prompt_lua.txt
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.codeagentlua.exe data/nvigi.models data/nvigi.test/nvigi.codeagentlua/codeagent_prompt_lua.txt
 ```
 
-**In Debugger:**
+**Run in Debugger**
 
-1. Edit project settings for `nvigi/samples/nvigi.codeagentlua`
-2. Set "Command" to `<SDK_ROOT>\bin\x64\Release\nvigi.codeagentlua.exe`
-3. Set "Command Arguments" to `data/nvigi.models data/nvigi.test/nvigi.codeagentlua/codeagent_prompt_lua.txt`
-4. Set "Working Directory" to `<SDK_ROOT>/bin/x64/Release`
-5. Build and run `copy_sdk_binaries.bat <cfg>` after each build
+For the general procedure and background, see the [Building and Debugging](BuildingAndDebugging.md) guide. The settings specific to this sample are:
 
+| Property | Value |
+|----------|-------|
+| **VS Project** | `nvigi/samples/nvigi.codeagentlua` |
+| **Command** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>\nvigi.codeagentlua.exe` |
+| **Command Arguments** | `data\nvigi.models data\nvigi.test\nvigi.codeagentlua\codeagent_prompt_lua.txt` |
+| **Working Directory** | `<SDK_ROOT>\bin\<SDK_PLATFORM>\<Configuration>` |
+
+## Building the Sample
+
+The sample is built as part of the SDK build process. For full build instructions, see [Building and Debugging](BuildingAndDebugging.md). After building, stage the binaries:
+
+```sh
+copy_sdk_binaries.bat [-x64|-arm64] [Release|Debug|Production]
+```
+
+This ensures all DLLs and the executable are in the same directory (`bin\<SDK_PLATFORM>\<Configuration>`, where `<SDK_PLATFORM>` is the target CPU architecture and <Configuration> is the selected build configuration; see [Platform Support](BuildingAndDebugging.md#platform-support) for information on supported platforms).
+    
 ### Basic Gameplay
 
 - **w/a/s/d** — Move the player (P) up/left/down/right

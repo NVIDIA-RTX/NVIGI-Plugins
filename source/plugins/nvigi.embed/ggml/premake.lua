@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 group "plugins/embed"
 
 local external_dir_llamacpp = externaldir .. "llama.cpp"
@@ -8,6 +11,13 @@ project "nvigi.plugin.embed.ggml.cuda"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 	pluginBasicSetup("embed/ggml")
 
 	defines {
@@ -46,6 +56,24 @@ project "nvigi.plugin.embed.ggml.cuda"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		includedirs {
+			externaldir .."cuda-arm64/include",
+			externaldir .. "llama.cpp-arm64/common", 
+			externaldir .. "llama.cpp-arm64/ggml/include", 
+			externaldir .. "llama.cpp-arm64/include",
+		}
+	
+		libdirs {
+			externaldir .."cuda-arm64/lib/arm64",
+			externaldir .. "llama.cpp-arm64/cuda/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter {}
+-- NV_ARM64_END
 
 	filter {"system:windows","configurations:Production"}
 			defines {"_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS"} 
@@ -56,8 +84,8 @@ project "nvigi.plugin.embed.ggml.cuda"
 	links {"cuda.lib", "cublas.lib"}
 
 	links {
-		"common.lib",
-		"cpp-httplib.lib",
+		"llama-common-base.lib",
+		"llama-common.lib",
 		"ggml.lib",
 		"llama.lib",
 		"ggml-cpu.lib",
@@ -73,6 +101,13 @@ project "nvigi.plugin.embed.ggml.cpu"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 
 	pluginBasicSetup("embed/ggml")
 
@@ -104,14 +139,30 @@ project "nvigi.plugin.embed.ggml.cpu"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		includedirs {
+			externaldir .. "llama.cpp-arm64/common", 
+			externaldir .. "llama.cpp-arm64/ggml/include", 
+			externaldir .. "llama.cpp-arm64/include",
+		}
+	
+		libdirs {
+			externaldir .. "llama.cpp-arm64/cpu/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter {}
+-- NV_ARM64_END
 
 	filter {"system:windows","configurations:Production"}
 			defines {"_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS"}
 	filter{}
 
 	links {
-		"common.lib",
-		"cpp-httplib.lib",
+		"llama-common-base.lib",
+		"llama-common.lib",
 		"ggml.lib",
 		"llama.lib",
 		"ggml-cpu.lib",

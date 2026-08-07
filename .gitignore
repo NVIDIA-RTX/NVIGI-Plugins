@@ -10,9 +10,14 @@ docs/_*/
 /coresdk
 __pycache__/
 
+# Chatterbox voice-cloning toolkit: local Python env created by setup_venv.ps1
+data/nvigi.test/nvigi.tts/chatterbox/voice_cloning/venv/
+data/nvigi.test/nvigi.tts/chatterbox/voice_cloning/python311/
+
 # Premake
 tools/premake5
 tools/python
+tools/cmake-windows-x86_64
 
 # Editor configuration
 .vs/
@@ -48,7 +53,9 @@ docs/_*/
 /nvigi_core
 
 !/data/nvigi.test/nvigi.tts/
+/data/nvigi.test/nvigi.gpt/rest/llamacpp_prebuilt/
 
 basic_gpt.bat
 basic_asr.bat
 basic_tts.bat
+.codex_tmp/

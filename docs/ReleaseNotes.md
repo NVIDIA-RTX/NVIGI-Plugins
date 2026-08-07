@@ -1,14 +1,30 @@
 # Release Notes
 
-## 1.6.1 Release
-- This release is a single-fix hotfix release to address a regression in 1.6.0's core that caused it not to load plugins compiled against older SDK versions.  We recommend all users of 1.6.0 immediately upgrade to 1.6.1 even if this is not currently an issue for their application, as it may become one in future if they choose to add more plugin support.
+## 1.7.0 Release
+>NEW FEATURES AND BEHAVIOR/INTERFACE CHANGES:
+>- RTX Spark Developer Preview: This release introduces support for the RTX Spark and Windows on ARM.  Information on building and running on the platform can be found in the [Building and Debugging](BuildingAndDebugging.md) document.  As this is a Developer Preview, some functionality may be limited and this will be noted in documentation, including this file.
+>- The RTX Spark Developer Preview does not support CiG - the 3D Samples currently disable CiG on Spark, and application developers should not enable CiG in their applications on Spark. Updates to the Spark driver and NVIGI SDK will be released later to enable CiG. Enabling CiG on the initial release may lead to application crashes.
+>- WoA: Windows on ARM is now a supported/tested platform for NVIGI.  The SDK and samples have been tested on both native ARM64 and x64-on-ARM emulation.
+>-- We have added the ARM64 target build platform to NVIGI.  The addition of ARM64 as a platform means passing platform-related arguments for many scripts such as `setup.bat`.  The documentation has been updated accordingly, esp.
+>- TTS Upgrades: NVIGI has replaced ASqFlow TTS with Chatterbox TTS - it is extremely powerful.  The new plugin is `nvigi.plugin.tts.chatterbox-ggml.[backend]` and its header is `nvigi_tts_chatterbox.h`
+>- Stable Diffusion: On x64, we now support a new Stable Diffusion-based image generation plugin.  Along with the plugin, we have added a new 3D Sample that shows how Stable Diffusion can be used for texture generation and replacement in applications
+>- Cloud GPT: Those using cloud GPT should note changes to supported endpoints in the samples and data tree
+>- AI Pipeline: The AI Pipeline (AIP) plugin has been removed as it did not provide performance benefits over individual plugins and limited flexibility
+>- Running Debug Builds: Debug builds depend on Debug DLLs that cannot be included with the release and must be obtained through Visual Studio and the Windows SDK.  See [Debug Build Dependencies](BuildingAndDebugging.md#debug-build-dependencies) for information on the steps required to enable Debug builds to run.
+>KNOWN ISSUES:
+>- Windows on ARM: native ARM64 and x64-on-ARM emulation: There is a known crash when using the Vulkan backend for GGML plugin with QWEN 3.5 (and possibly other models) along with a large prompt.  This reproduces in llama.cpp itself outside of NVIGI, and will be fixed with an upcoming driver update.
+>- Windows on ARM: native ARM64 and x64-on-ARM emulation: There is a known hang in GPT CUDA on WoA when using embedded JSON with CiG.  This is being tracked, but applications using embedded JSON or custom loaders should disable CiG on WoA until this is resolved.
+>- ASR on Ampere: Known crash when using CIG. Disable CIG for the time being. Fix to follow in next release.
+>- The NVIGI 1.7.0 RTX Spark Developer Preview:
+>-- Does NOT support building for the ARM64 target the **core libraries** or the **plugins themselves** from the full source posted to GitHub.
+>-- DOES still support building the entire SDK (inc. core and plugins) x64 target from GitHub source
+>-- DOES support building the samples provided with the binary releases from the source in the release packs for either platform.
+>-- An upcoming full release for RTX Spark will add support for building the entire SDK including core libraries and the plugins themselves for ARM64 target from source.
 
 ## 1.6.0 Release
 - As of 1.6.0, the 3D Sample has been modified to use one GPU inference API per launch, which better matches what apps use and has fewer cross-API stability issues.  The sample now supports a command-line argument to select which GPU inference backend to use (CUDA or the current rendering API, D3D12/Vulkan) for the GGML-based plugins.  The sample will default to the 3D APIs if no argument is provided.
-- The 1.6.0 release removes the TensorRT based ASqFlow plugin as it was not found to be used by developers.
-- There is an issue under investigation with GPT inference occasionally hanging up in the 3D Sample in Direct3D 12 mode. The graphical animations continue but the timer for GPT and TTS inference keeps going indefinitely. If this happens please close and restart the 3D Sample. A fix will be in a future release.
-- Older Nemotron based models may produce undesired extra_id_1 or extra_id_2 type responses. If seen, truncate or filter as necessary.
-- If generation is terminated early, there is a chance that UTF-8 tokens are incomplete, and may lead to an error in the output string. The SDK currently filters for these errors by looking for `{"error"` in the response string. Future versions of IGI will attempt to catch these before they reach generation. These are most likely to occur when predict limit is hit, context window is exhausted, or generation is terminated unexpectedly.
+- The 1.6.0 release replaces the ASqFlow (Riva Magpie-TTS-Flow) TTS plugin with the new **Chatterbox** TTS plugin, shipping the Turbo (English) and Multilingual (23-language) models on the CUDA, Vulkan and D3D12 backends. The ASqFlow plugin, its models and its programming guide have been removed.
+- The Chatterbox GGML plugin and model namespace is `nvigi.plugin.tts.chatterbox-ggml`; backend DLLs append `.cuda`, `.vk` or `.d3d12`.
 
 ## 1.5.0 Release
 - New code agent sample

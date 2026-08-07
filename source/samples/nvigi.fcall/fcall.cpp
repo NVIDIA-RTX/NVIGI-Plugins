@@ -106,6 +106,19 @@ void getPrompt(std::string& s)
     } while (s.empty());
 }
 
+std::string buildFinalAnswerPrompt(const std::string& tool_name, const std::string& tool_response)
+{
+    return std::format(
+        "The assistant called the tool `{}`.\n"
+        "The tool returned this result:\n"
+        "<tool_response>\n{}\n</tool_response>\n\n"
+        "Do not call any tools now.\n\n"
+        "If the tool result contains enough information to answer the user's original question, answer in natural language using only the tool result.\n\n"
+        "If the tool result is ambiguous, incomplete, empty, or appears to be a disambiguation page, say that the lookup was inconclusive and ask the user to clarify. Do not fill in missing facts from memory.",
+        tool_name,
+        tool_response);
+}
+
 
 template<typename T>
 bool unloadInterface(nvigi::PluginID feature, T*& _interface)
@@ -575,8 +588,9 @@ public:
             // The tool response can be anything really, and the LLM will attempt to parse it reasonably.
             // You can experiment with creating an output schema that is given to the LLM in the function tool 
             // declaration to see if that produces better responses.
-            std::string tool_response = std::format("<tool_response>\n{{ \"temperature\": {}, \"unit\" : \"{}\", \"location\" : \"{}\" }}\n</tool_response>", temperature, return_unit, location);
-            GetCompletion(m_nvigiCtx, "", tool_response, ai_response_to_tool_result);
+            std::string tool_response = std::format("{{ \"temperature\": {}, \"unit\" : \"{}\", \"location\" : \"{}\" }}", temperature, return_unit, location);
+            std::string final_answer_prompt = buildFinalAnswerPrompt(getName(), tool_response);
+            GetCompletion(m_nvigiCtx, "", final_answer_prompt, ai_response_to_tool_result);
         }
         else
         {
@@ -788,7 +802,8 @@ public:
                 {"search_response", search_response}
             };
             std::string tool_response_string = tool_response.dump(4);
-            GetCompletion(m_nvigiCtx, "", tool_response_string, ai_response_to_tool_result);
+            std::string final_answer_prompt = buildFinalAnswerPrompt(getName(), tool_response_string);
+            GetCompletion(m_nvigiCtx, "", final_answer_prompt, ai_response_to_tool_result);
         }
         else
         {
@@ -931,7 +946,7 @@ int main(int argc, char** argv)
         "<tools>\n"
         "{}\n"
         "</tools>\n"
-        "For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n"
+        "For each function that should be called, send a json object with function name and arguments within <tool_call></tool_call> XML tags:\n"
         "<tool_call>\n"
         "{{\"name\": <function-name>, \"arguments\" : <args-json-object>}}\n"
         "</tool_call>\n"
@@ -970,35 +985,50 @@ int main(int argc, char** argv)
             full_system_prompt = "";
 
             //! The LLM might decide to call multiple tools before it reports back a result to the user.
-            //! So we loop until we finish matching all tool_call requests.  Consider limiting number of tool_calls as 
-            //! a precaution to avoid unending loops.  Omitted here for clarity.
+            //! So we loop until we finish matching all tool_call requests. Tool calls are budgeted to avoid
+            //! unending loops, and we give the model one forced-final-answer attempt before falling back.
             bool regex_match = true;
-            uint32_t loop_count = 0;
+            uint32_t tool_call_count = 0;
+            uint32_t forced_final_answer_attempts = 0;
+            constexpr uint32_t kMaxToolCalls = 2;
+            constexpr uint32_t kMaxForcedFinalAnswerAttempts = 1;
             while (regex_match)
             {
+                std::string trimmed_answer = answer;
+                trim(trimmed_answer);
+                if (trimmed_answer.empty())
+                {
+                    answer = "Apologies - I was unable to generate a response.";
+                    break;
+                }
+
                 std::regex re("<tool_call>([\\s\\S]*?)</tool_call>");
                 std::smatch match;
                 if (std::regex_search(answer, match, re))
                 {
-                    std::string json_str = match[1].str();
+                    if (tool_call_count >= kMaxToolCalls)
+                    {
+                        if (forced_final_answer_attempts >= kMaxForcedFinalAnswerAttempts)
+                        {
+                            answer = "Apologies - I seem to be stuck only calling tools. Aborting.";
+                            break;
+                        }
 
-                    //! iterate through all tools given the json_str and attempt to call the correct one.
-                    callTool(nvigiCtx, tools, json_str, answer, tools_enabled);
+                        forced_final_answer_attempts++;
+                        GetCompletion(nvigiCtx, "", "Tools are no longer available for this turn. Do not call any more tools. Report back your answer to the user as best you can with the information you have.", answer);
+                    }
+                    else
+                    {
+                        std::string json_str = match[1].str();
+
+                        //! iterate through all tools given the json_str and attempt to call the correct one.
+                        callTool(nvigiCtx, tools, json_str, answer, tools_enabled);
+                        tool_call_count++;
+                    }
                 }
                 else
                 {
                     regex_match = false;
-                }
-
-                loop_count++;
-                if (loop_count > 2)
-                {
-                    GetCompletion(nvigiCtx, "", "Do not call any more tools.  Report back your answer to the user as best you can with the information you have.", answer);
-                }
-                else if (loop_count > 4)
-                {
-                    answer = "Apologies - I seem to be stuck only calling tools. Aborting.";
-                    break;
                 }
             }
 

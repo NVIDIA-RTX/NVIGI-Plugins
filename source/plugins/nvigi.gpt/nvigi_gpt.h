@@ -55,8 +55,8 @@ constexpr int32_t kQuantizedTypeQ8_0 = 8;
 //! 
 //! {506C5935-67C6-4136-9550-36BBA83C93BC}
 struct alignas(8) GPTCreationParameters {
-    GPTCreationParameters() {}; 
-    NVIGI_UID(UID({ 0x506c5935, 0x67c6, 0x4136,{ 0x95, 0x50, 0x36, 0xbb, 0xa8, 0x3c, 0x93, 0xbc } }), kStructVersion3);
+    GPTCreationParameters() {};
+    NVIGI_UID(UID({ 0x506c5935, 0x67c6, 0x4136,{ 0x95, 0x50, 0x36, 0xbb, 0xa8, 0x3c, 0x93, 0xbc } }), kStructVersion4);
     int32_t maxNumTokensToPredict = 200;
     int32_t contextSize = 512;
     int32_t seed = -1;
@@ -67,10 +67,13 @@ struct alignas(8) GPTCreationParameters {
     int32_t cacheTypeK = kQuantizedTypeFP16;    // optional, only supported by the GGML backend and maps directly to ggml_type, default fp16
     int32_t cacheTypeV = kQuantizedTypeFP16;    // optional, only supported by the GGML backend and maps directly to ggml_type, default fp16
 
-    //! v3+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+    // v3 
     size_t numLoras{};          // num loras specified.
     const char** loraNames{};   // names of the loras that should be loaded
     const float* loraScales{};  // optional: the scales that should be applied to the lora, between 0 and 1.  If not present, must set in runtime parameters to activate.
+
+    //! v4+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+    const char* llamaArgsJsonCStr{};  // string in json format for llama args to activate.  Works for LLAMA_EXAMPLE_COMPLETION Llama command line arguments.
 };
 
 NVIGI_VALIDATE_STRUCT(GPTCreationParameters)
@@ -180,9 +183,92 @@ struct alignas(8) IGPTSessionState {
 NVIGI_VALIDATE_STRUCT(IGPTSessionState)
 
 
+//! GPT reranker interface (LlamaCPP reranking models)
+//!
+//! Implemented by the GGML backend only. Use nvigiGetInterfaceDynamic(plugin_id, &iReranker, ...)
+//! to obtain it. Stateless — does not use the session's KV cache. The loaded model's config
+//! (nvigi.model.config.json) must set "reranker": true to enable reranking mode on the llama.cpp
+//! server (pooling_type == LLAMA_POOLING_TYPE_RANK); otherwise calls return 0. Maps to
+//! llama_server_rerank — given a query and one or more documents, returns a relevance score per
+//! document (higher = more relevant).
+//!
+//! {2F3E4D5C-6B7A-8918-1736-465463728190}
+struct alignas(8) IGPTReranker {
+    IGPTReranker() {};
+    NVIGI_UID(UID({ 0x2f3e4d5c, 0x6b7a, 0x8918,{ 0x17, 0x36, 0x46, 0x54, 0x63, 0x72, 0x81, 0x90 } }), kStructVersion1)
+
+    //! Compute relevance scores for documents against a query. Higher score = more relevant.
+    //! @param instance    Inference instance for this session.
+    //! @param query       Null-terminated query string.
+    //! @param docs        Array of n_docs null-terminated document strings.
+    //! @param n_docs      Number of documents in docs[].
+    //! @param top_n       If > 0, only the top_n highest-scoring documents are scored; remaining
+    //!                    out_scores[] entries are filled with -infinity. 0 means score every doc.
+    //! @param out_scores  Caller-allocated buffer of at least n_docs floats; receives one score per
+    //!                    document at its original index. Entries not in the top_n result set
+    //!                    (when top_n > 0 and < n_docs) are set to -infinity.
+    //! @return Number of scores written (== n_docs when top_n == 0, == min(top_n, n_docs) otherwise),
+    //!         or 0 on error.
+    size_t (*rerank)(const InferenceInstance* instance,
+                     const char* query,
+                     const char* const* docs,
+                     size_t n_docs,
+                     size_t top_n,
+                     float* out_scores) {};
+
+    //! Returns true if the loaded model was started in reranking mode ("reranker": true in
+    //! nvigi.model.config.json). Use this to distinguish a reranker instance from a regular
+    //! GPT instance before calling rerank().
+    bool (*is_reranker_model)(const InferenceInstance* instance) {};
+
+    //! v2+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+};
+
+NVIGI_VALIDATE_STRUCT(IGPTReranker)
+
+
 
 //! General Purpose Transformer (GPT) interface
 //! 
 using IGeneralPurposeTransformer = InferenceInterface;
+
+//! GPT performance metrics.
+//!
+//! Chained to a nvigi::PerformanceEvent via BaseStructure.next and delivered to
+//! IPerformanceTelemetry callbacks with PerformanceEventKind::eIntervalReport once per
+//! model run. PerformanceEvent::eventName identifies the run: "gpt.evaluate" for a generate
+//! call, or "gpt.evaluate.prompt" for an implicit prompt-only submission that caches the prompt
+//! without generating. For the latter, llama.cpp may forward-pass some prompt tokens immediately
+//! and defer the rest to the next call, so prefillTimeMs covers only the synchronous work and
+//! outputTokens / timeToFirstTokenMs are 0.
+//! Receivers locate it with findStruct<GPTPerformanceData>(event). See <nvigi_perf.h> for the
+//! event / interface definitions.
+//!
+//! {6D3E5A7B-2C1F-4983-B045-8E6F9A1D2C73}
+struct alignas(8) GPTPerformanceData {
+    GPTPerformanceData() {};
+    NVIGI_UID(UID({ 0x6d3e5a7b, 0x2c1f, 0x4983,{ 0xb0, 0x45, 0x8e, 0x6f, 0x9a, 0x1d, 0x2c, 0x73 } }), kStructVersion1)
+
+    float contextStallMs{};         // setup/header overhead before the model runs: from evaluate() entry to the start of prefill
+    float prefillTimeMs{};          // prefill phase: forward pass over the prompt tokens added this call
+    float timeToFirstTokenMs{};     // TTFT = contextStallMs + prefillTimeMs + first-decode latency. Only measured for
+                                    // streaming (async) calls; 0 for blocking/sync calls and for prefill-only events.
+    float decodeTimeMs{};           // decode phase: wall-clock generating the output tokens (throughput = outputTokens / decodeTimeMs)
+    float totalTimeMs{};            // end-to-end time (entry to generation complete) = contextStallMs + prefillTimeMs + decodeTimeMs + overhead(e.g. async dispatch)
+    uint32_t promptByteSize{};      // length THIS turn's new message text only. Excludes the chat-template / special tokens the server applies during tokenization
+    uint32_t inputTokens{};         // total prompt tokens the model conditions on this turn = reused KV-cache prefix + tokens prefilled this call
+    uint32_t cachedTokens{};        // subset of inputTokens already resident in the session KV cache
+    uint32_t outputTokens{};        // tokens produced by the model
+    uint32_t tokensToPredict{};     // configured max tokens for this call (n_predict)
+    uint64_t qpcStartTicks{};       // inference-start tick on the same clock as PerformanceEvent::qpcTicks
+                                    //
+                                    // Derived metrics are intentionally omitted (compute at the consumer):
+                                    //   cache-reuse ratio = cachedTokens / inputTokens
+                                    //   tokensPerSecond   = outputTokens / (decodeTimeMs / 1000)
+
+    //! v2+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+};
+
+NVIGI_VALIDATE_STRUCT(GPTPerformanceData)
 
 }

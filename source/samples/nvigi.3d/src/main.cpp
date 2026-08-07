@@ -55,7 +55,7 @@
 // Add DeviceManagerOverride support
 #if DONUT_WITH_VULKAN
 // External function from DeviceManagerOverride.cpp
-extern donut::app::DeviceManager* CreateVK();
+extern donut::app::DeviceManager* CreateVK(bool enableCiG);
 #endif
 
 std::ofstream log_file;
@@ -112,12 +112,12 @@ bool ProcessCommandLine(int argc, const char* const* argv, Parameters& params)
     return true;
 }
 
-donut::app::DeviceManager* CreateDeviceManager(nvrhi::GraphicsAPI api)
+donut::app::DeviceManager* CreateDeviceManager(nvrhi::GraphicsAPI api, bool enableCiG)
 {
 #if DONUT_WITH_VULKAN
     if (api == nvrhi::GraphicsAPI::VULKAN)
     {
-        return CreateVK(); // Use your override for Vulkan
+        return CreateVK(enableCiG); // Use your override for Vulkan
     }
 #endif
     return donut::app::DeviceManager::Create(api); // Use standard for other APIs
@@ -162,7 +162,7 @@ int main(int __argc, const char* const* __argv)
     if (!success)
         return 0;
 
-    DeviceManager* deviceManager = CreateDeviceManager(api);
+    DeviceManager* deviceManager = CreateDeviceManager(api, NVIGIContext::Get().IsCIGEnabled());
 
     success = NVIGIContext::Get().Initialize_preDeviceCreate(deviceManager, params.deviceParams);
 
@@ -182,6 +182,8 @@ int main(int __argc, const char* const* __argv)
     NVIGIContext::Get().SetDevice_nvrhi(deviceManager->GetDevice());
 
     NVIGIContext::Get().Initialize_postDevice();
+
+    deviceManager->m_callbacks.afterPresent = NVIGIContext::PresentEnd;
 
     {
         UIData uiData;

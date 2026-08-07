@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: MIT
+
 group "plugins/asr"
 project "nvigi.plugin.asr.ggml.cuda"
 	if premakeX64Targets() then
@@ -5,6 +8,13 @@ project "nvigi.plugin.asr.ggml.cuda"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 		
 	pluginBasicSetup("asr/ggml")
 
@@ -45,6 +55,28 @@ project "nvigi.plugin.asr.ggml.cuda"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		files {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}
+		includedirs {
+			externaldir .."whisper.cpp-arm64/include", 
+			externaldir .."whisper.cpp-arm64/ggml/include", 
+			externaldir .."cuda-arm64/include"
+		}
+		vpaths { ["ggml"] = {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}}
+		libdirs {
+			externaldir .."cuda-arm64/lib/arm64",
+			externaldir .."whisper.cpp-arm64/cuda/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	includedirs {
 		coresdkdir .. "source/utils/nvigi.ai", 
@@ -66,6 +98,13 @@ project "nvigi.plugin.asr.ggml.vk"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 		
 	pluginBasicSetup("asr/ggml")
 
@@ -102,6 +141,28 @@ project "nvigi.plugin.asr.ggml.vk"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		files {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}
+		includedirs {
+			externaldir .."whisper.cpp-arm64/include", 
+			externaldir .."whisper.cpp-arm64/ggml/include", 
+			externaldir .."vulkanSDK/include"
+		}
+		vpaths { ["ggml"] = {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}}
+		libdirs {
+			externaldir .."vulkanSDK/Lib-ARM64",
+			externaldir .."whisper.cpp-arm64/vulkan/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	filter {"system:windows","configurations:Production"}
 			defines {"_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS"}
@@ -122,6 +183,13 @@ project "nvigi.plugin.asr.ggml.cpu"
 			kind "SharedLib"
 		filter {}
 	end
+-- NV_ARM64_BEGIN
+	if _OPTIONS["arm64"] ~= nil then
+		filter { "platforms:ARM64" }
+			kind "SharedLib"
+		filter {}
+	end
+-- NV_ARM64_END
 		
 	pluginBasicSetup("asr/ggml")
 
@@ -155,6 +223,26 @@ project "nvigi.plugin.asr.ggml.cpu"
 		}
 	filter {}
 
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		files {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}
+		includedirs {
+			externaldir .."whisper.cpp-arm64/include", 
+			externaldir .."whisper.cpp-arm64/ggml/include", 
+		}
+		vpaths { ["ggml"] = {
+			externaldir .."whisper.cpp-arm64/include/**.h"
+		}}
+		libdirs {
+			externaldir .."whisper.cpp-arm64/cpu/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
+		}
+		links {
+			"libomp.lib",
+		}
+	filter{}
+-- NV_ARM64_END
 
 	filter {"system:windows","configurations:Production"}
 		defines {"_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS"}

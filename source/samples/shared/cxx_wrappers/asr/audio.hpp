@@ -83,6 +83,212 @@ namespace WavWriter {
         };
     }
     
+    // WAV file reader helper
+    namespace WavReader {
+        #pragma pack(push, 1)
+            struct RiffHeader {
+                char riff[4] = {};
+                uint32_t chunk_size = 0;
+                char wave[4] = {};
+            };
+
+            struct ChunkHeader {
+                char id[4] = {};
+                uint32_t size = 0;
+            };
+
+            struct FmtChunk {
+                uint16_t audio_format = 0;
+                uint16_t num_channels = 0;
+                uint32_t sample_rate = 0;
+                uint32_t byte_rate = 0;
+                uint16_t block_align = 0;
+                uint16_t bits_per_sample = 0;
+            };
+        #pragma pack(pop)
+
+        static_assert(sizeof(RiffHeader) == 12, "RIFF header must be exactly 12 bytes");
+        static_assert(sizeof(ChunkHeader) == 8, "WAV chunk header must be exactly 8 bytes");
+        static_assert(sizeof(FmtChunk) == 16, "WAV fmt chunk must be exactly 16 bytes");
+
+        class WavFile {
+        private:
+            std::ifstream file;
+            std::vector<uint8_t> audio_data{};
+            std::string filename;
+            uint16_t audio_format = 0;
+            uint16_t num_channels = 0;
+            uint32_t sample_rate = 0;
+            uint32_t byte_rate = 0;
+            uint16_t block_align = 0;
+            uint16_t bits_per_sample = 0;
+            uint32_t data_size = 0;
+            bool valid = false;
+
+            static bool id_equals(const char* id, const char* expected) {
+                return id[0] == expected[0] && id[1] == expected[1] && id[2] == expected[2] && id[3] == expected[3];
+            }
+
+            bool skip_chunk(uint32_t size) {
+                std::streamoff skip = static_cast<std::streamoff>(size);
+                if (size % 2) {
+                    skip += 1;
+                }
+                file.seekg(skip, std::ios::cur);
+                return file.good();
+            }
+
+            bool read_chunk_header(ChunkHeader& chunk) {
+                file.read(reinterpret_cast<char*>(&chunk), sizeof(chunk));
+                return static_cast<size_t>(file.gcount()) == sizeof(chunk);
+            }
+
+            void read_file() {
+                RiffHeader riff_header;
+                file.read(reinterpret_cast<char*>(&riff_header), sizeof(riff_header));
+                if (static_cast<size_t>(file.gcount()) != sizeof(riff_header) ||
+                    !id_equals(riff_header.riff, "RIFF") ||
+                    !id_equals(riff_header.wave, "WAVE")) {
+                    return;
+                }
+
+                bool saw_fmt = false;
+                bool saw_data = false;
+
+                while (file.good() && !saw_data) {
+                    ChunkHeader chunk;
+                    if (!read_chunk_header(chunk)) {
+                        return;
+                    }
+
+                    if (id_equals(chunk.id, "fmt ")) {
+                        if (chunk.size < sizeof(FmtChunk)) {
+                            return;
+                        }
+
+                        FmtChunk fmt_chunk;
+                        file.read(reinterpret_cast<char*>(&fmt_chunk), sizeof(fmt_chunk));
+                        if (static_cast<size_t>(file.gcount()) != sizeof(fmt_chunk)) {
+                            return;
+                        }
+
+                        audio_format = fmt_chunk.audio_format;
+                        num_channels = fmt_chunk.num_channels;
+                        sample_rate = fmt_chunk.sample_rate;
+                        byte_rate = fmt_chunk.byte_rate;
+                        block_align = fmt_chunk.block_align;
+                        bits_per_sample = fmt_chunk.bits_per_sample;
+                        saw_fmt = true;
+
+                        if (chunk.size > sizeof(FmtChunk) && !skip_chunk(chunk.size - sizeof(FmtChunk))) {
+                            return;
+                        }
+                    } else if (id_equals(chunk.id, "data")) {
+                        if (!saw_fmt) {
+                            return;
+                        }
+
+                        data_size = chunk.size;
+                        audio_data.resize(data_size);
+                        if (data_size > 0) {
+                            file.read(reinterpret_cast<char*>(audio_data.data()), data_size);
+                            if (static_cast<uint32_t>(file.gcount()) != data_size) {
+                                audio_data.clear();
+                                return;
+                            }
+                        }
+                        saw_data = true;
+                    } else if (!skip_chunk(chunk.size)) {
+                        return;
+                    }
+                }
+
+                valid = saw_fmt &&
+                        saw_data &&
+                        audio_format == 1 &&
+                        bits_per_sample == 16 &&
+                        (num_channels == 1 || num_channels == 2) &&
+                        block_align == num_channels * (bits_per_sample / 8) &&
+                        byte_rate == sample_rate * block_align &&
+                        data_size % block_align == 0;
+                if (!valid) {
+                    audio_data.clear();
+                    data_size = 0;
+                }
+            }
+
+        public:
+            WavFile(const std::string& path) : filename(path) {
+                file.open(path, std::ios::binary);
+                if (file.is_open()) {
+                    read_file();
+                }
+            }
+
+            bool is_open() const {
+                return file.is_open();
+            }
+
+            bool is_valid() const {
+                return valid;
+            }
+
+            const std::vector<uint8_t>& get_audio_data() const {
+                return audio_data;
+            }
+
+            size_t get_data_size() const {
+                return data_size;
+            }
+
+            size_t get_bytes_read() const {
+                return data_size;
+            }
+
+            uint16_t get_audio_format() const {
+                return audio_format;
+            }
+
+            uint16_t get_num_channels() const {
+                return num_channels;
+            }
+
+            uint32_t get_sample_rate() const {
+                return sample_rate;
+            }
+
+            uint32_t get_byte_rate() const {
+                return byte_rate;
+            }
+
+            uint16_t get_block_align() const {
+                return block_align;
+            }
+
+            uint16_t get_bits_per_sample() const {
+                return bits_per_sample;
+            }
+
+            double get_duration_seconds() const {
+                return byte_rate > 0 ? static_cast<double>(data_size) / static_cast<double>(byte_rate) : 0.0;
+            }
+
+            void close() {
+                if (file.is_open()) {
+                    file.close();
+                }
+            }
+        };
+
+        inline std::vector<uint8_t> ReadFile(const std::string& path) {
+            WavFile wav_file(path);
+            if (!wav_file.is_valid()) {
+                return {};
+            }
+            return wav_file.get_audio_data();
+        }
+    }
+
     // Audio recording helper for Windows (SDL2-style)
     namespace AudioRecorder {
         // SDL2-like configuration: smaller buffers for lower latency

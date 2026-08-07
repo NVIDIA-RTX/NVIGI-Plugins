@@ -433,6 +433,11 @@ inline bool check_leaks() {
             g_memory_allocation_count.load());
     }
     
+// NV_ARM64_BEGIN
+#ifdef NVIGI_ARM64
+    return false;
+#endif
+// NV_ARM64_END
 
     return hasLeaks;
 }

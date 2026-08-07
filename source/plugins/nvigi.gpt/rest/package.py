@@ -24,7 +24,7 @@ def get_components(externals):
             'sources': ['plugins/nvigi.gpt/nvigi_gpt.h', 'plugins/nvigi.gpt/rest', 'shared'],
             'premake': 'source/plugins/nvigi.gpt/rest/premake.lua',
             'models': ['nvigi.plugin.gpt.cloud'],
-            'public_models': ['{01F43B70-CE23-42CA-9606-74E80C5ED0B6}',
+            'public_models': ['{40EE38B1-D89E-4B5C-A85C-B82FAB7541B9}',
                               '{8E31808B-C182-4016-9ED8-64804FF5B40D}',
                               '{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}']
         }

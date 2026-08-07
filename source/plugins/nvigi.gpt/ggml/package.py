@@ -19,17 +19,29 @@ def get_components(externals):
     # Packman rows for this plugin family (x64).
     llamacpp_ext = [
         {"dep":"llamacpp", "target":"win-x64", "path":"external/llama.cpp",
-         "name":"llamacpp", "version":"f5d4e5e_x64-windows", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"2ce8341_x64-windows", "host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+        {"dep":"llamacpp", "target":"win-arm64", "path":"external/llama.cpp-arm64",
+         "name":"llamacpp", "version":"eb89b25_arm64-windows","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
 
     llamacpp_d3d12_ext = [
         {"dep":"llamacpp-d3d12", "target":"win-x64", "path":"external/llama.cpp-d3d12",
-         "name":"llamacpp", "version":"f5d4e5e_x64-windows_d3d12", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"2ce8341_x64-windows_d3d12", "host_platform":"windows-x86_64"},
+# NV_ARM64_BEGIN
+        {"dep":"llamacpp-d3d12", "target":"win-arm64", "path":"external/llama.cpp-d3d12-arm64",
+         "name":"llamacpp", "version":"eb89b25_arm64-windows_d3d12","host_platform":"windows-x86_64"},
+# NV_ARM64_END
     ]
 
     nvapi_ext = [
         {"dep":"nvapi", "target":"win-x64", "path":"external/nvapi",
          "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"},
+    # NV_ARM64_BEGIN
+        {"dep":"nvapi_arm64", "target":"win-arm64", "path":"external/nvapi-arm64", 
+                               "name":"nvapi_internal_x64_aarch64", "version":"580.87","host_platform":"windows-x86_64"}
+    # NV_ARM64_END
     ]
     
     components = {
@@ -37,7 +49,7 @@ def get_components(externals):
             'platforms': supported_platforms,
             'sharedlib': ['nvigi.plugin.gpt.ggml.vk'],
             'docs': ['ProgrammingGuideGPT.md'],
-            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h'],
+            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.gpt/nvigi_gpt.h', 'plugins/nvigi.gpt/ggml', 'shared'],
             'premake': 'source/plugins/nvigi.gpt/ggml/premake.lua', 
             'externals': [externals['nlohmann_json_ext'], llamacpp_ext, externals['vulkan_ext'], externals['nvtx_ext']],
@@ -50,7 +62,7 @@ def get_components(externals):
             '3rdparty': d3d12dlls,
             'sharedlib': ['nvigi.plugin.gpt.ggml.d3d12'],
             'docs': ['ProgrammingGuideGPT.md'],
-            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h'],
+            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.gpt/nvigi_gpt.h', 'plugins/nvigi.gpt/ggml', 'shared'],
             'premake': 'source/plugins/nvigi.gpt/ggml/premake.lua', 
             'externals': [externals['nlohmann_json_ext'], llamacpp_ext, externals['agility_sdk_ext'], externals['nvtx_ext']],
@@ -63,7 +75,7 @@ def get_components(externals):
             'platforms': supported_platforms,
             'sharedlib': ['nvigi.plugin.gpt.ggml.cuda'],
             'docs': ['ProgrammingGuideGPT.md'],
-            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h'],
+            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.gpt/nvigi_gpt.h', 'plugins/nvigi.gpt/ggml', 'shared'],
             'premake': 'source/plugins/nvigi.gpt/ggml/premake.lua', 
             'externals': [externals['nlohmann_json_ext'], llamacpp_ext, externals['cuda_ext'], externals['cig_scheduler_settings_ext'], externals['nvtx_ext']],
@@ -78,7 +90,7 @@ def get_components(externals):
             'platforms': supported_platforms,
             'sharedlib': ['nvigi.plugin.gpt.ggml.cpu'],
             'docs': ['ProgrammingGuideGPT.md'],
-            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h'],
+            'includes': ['source/plugins/nvigi.gpt/nvigi_gpt.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.gpt/nvigi_gpt.h', 'plugins/nvigi.gpt/ggml', 'shared'],
             'premake': 'source/plugins/nvigi.gpt/ggml/premake.lua',
             'externals': [externals['nlohmann_json_ext'], llamacpp_ext, externals['nvtx_ext']],

@@ -1,12 +1,14 @@
 	nvigi-sdk-source/.gitattributes
 	nvigi-sdk-source/.gitignore
-	nvigi-sdk-source/LICENSE.txt
+	nvigi-sdk-source/CONTRIBUTING.md
+	nvigi-sdk-source/LICENSE
 	nvigi-sdk-source/NOTICE.txt
 	nvigi-sdk-source/build.bat
 	nvigi-sdk-source/copy_sdk_binaries.bat
 	nvigi-sdk-source/setup.bat
 	nvigi-sdk-source\_artifacts/gitVersion.h
 	nvigi-sdk-source\data\nvigi.test\nvigi.3d/nvidia-logo.png
+	nvigi-sdk-source\data\nvigi.test\nvigi.3d/sd-camera-poses.json
 	nvigi-sdk-source\data\nvigi.test\nvigi.3d/sponza-plus.scene.json
 	nvigi-sdk-source\data\nvigi.test\nvigi.3d\fonts\DroidSans/Apache License.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.3d\fonts\DroidSans/DroidSans-Mono.ttf
@@ -101,15 +103,40 @@
 	nvigi-sdk-source\data\nvigi.test\nvigi.codeagentlua/codeagent_prompt_lua.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.rag/LegendOfDoria_Corpus.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.rag/LegendOfDoria_SampleQuestions.txt
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/02_F-Emma_Maidenberg_15s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/03_M-Tom_Sawyer_15s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/04_M-Sean_Taylor_15s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/07_M-Sean_Taylor_15s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/Claire_anger_8s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/Claire_neutral_8s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/Claire_sadness_8s_se.bin
-	nvigi-sdk-source\data\nvigi.test\nvigi.tts\asqflow\mel_spectrograms_targets/transcripts.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/aaron_turbo.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/arabic.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/chinese.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/danish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/dutch.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/english.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/ethan_multilingual.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/finnish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/french.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/german.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/greek.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/hebrew.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/hindi.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/italian.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/japanese.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/korean.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/lucy_turbo.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/malay.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/meera_multilingual.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/norwegian.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/polish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/portuguese.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/russian.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/spanish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/speaker_base.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/spk_emb.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/swahili.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/swedish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/turkish.json
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/get_voice_embeddings.py
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/requirements.txt
+	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/setup_venv.ps1
 	nvigi-sdk-source\docs/3rd-party-licenses.md
+	nvigi-sdk-source\docs/BuildingAndDebugging.md
 	nvigi-sdk-source\docs/FirstSteps.md
 	nvigi-sdk-source\docs/Introduction.md
 	nvigi-sdk-source\docs/NVIGIDeveloperPack.md
@@ -117,16 +144,15 @@
 	nvigi-sdk-source\docs/ProgrammingGuideASRWhisper.md
 	nvigi-sdk-source\docs/ProgrammingGuideEmbed.md
 	nvigi-sdk-source\docs/ProgrammingGuideGPT.md
-	nvigi-sdk-source\docs/ProgrammingGuideTTSASqFlow.md
 	nvigi-sdk-source\docs/ReleaseNotes.md
 	nvigi-sdk-source\docs/Samples3D.md
+	nvigi-sdk-source\docs/Samples3DSD.md
 	nvigi-sdk-source\docs/SamplesBasic.md
 	nvigi-sdk-source\docs/SamplesBasicCxxASR.md
 	nvigi-sdk-source\docs/SamplesBasicCxxGPT.md
 	nvigi-sdk-source\docs/SamplesBasicCxxTTS.md
 	nvigi-sdk-source\docs/SamplesCodeAgentLua.md
 	nvigi-sdk-source\docs/SamplesFcall.md
-	nvigi-sdk-source\docs/SamplesPipeline.md
 	nvigi-sdk-source\docs/SamplesRAG.md
 	nvigi-sdk-source\docs/SamplesReload.md
 	nvigi-sdk-source\docs/SourceBuild.md
@@ -138,21 +164,12 @@
 	nvigi-sdk-source\docs\media/3dsample_gpt.png
 	nvigi-sdk-source\docs\media/3dsample_header.png
 	nvigi-sdk-source\docs\media/3dsample_tts.png
-	nvigi-sdk-source\docs\media/ASqFlowSolution.png
 	nvigi-sdk-source\docs\media/guid-1.png
 	nvigi-sdk-source\docs\media/guid.png
 	nvigi-sdk-source\premake/premake.cuda_utils.lua
 	nvigi-sdk-source\premake/premake.shared_config.lua
 	nvigi-sdk-source\premake/premake.shared_plugin.lua
 	nvigi-sdk-source\premake/premake.utils.lua
-	nvigi-sdk-source\source\plugins\nvigi.aip/aipEntry.cpp
-	nvigi-sdk-source\source\plugins\nvigi.aip/nvigi_aip.h
-	nvigi-sdk-source\source\plugins\nvigi.aip/package.py
-	nvigi-sdk-source\source\plugins\nvigi.aip/plugin.rc
-	nvigi-sdk-source\source\plugins\nvigi.aip/premake.lua
-	nvigi-sdk-source\source\plugins\nvigi.aip/resource.h
-	nvigi-sdk-source\source\plugins\nvigi.aip/versions.h
-	nvigi-sdk-source\source\plugins\nvigi.aip\__pycache__/package.cpython-38.pyc
 	nvigi-sdk-source\source\plugins\nvigi.asr/nvigi_asr_whisper.h
 	nvigi-sdk-source\source\plugins\nvigi.asr\ggml/nvcf.h
 	nvigi-sdk-source\source\plugins\nvigi.asr\ggml/package.py
@@ -189,23 +206,45 @@
 	nvigi-sdk-source\source\plugins\nvigi.gpt\rest/resource.h
 	nvigi-sdk-source\source\plugins\nvigi.gpt\rest/versions.h
 	nvigi-sdk-source\source\plugins\nvigi.gpt\rest\__pycache__/package.cpython-38.pyc
-	nvigi-sdk-source\source\plugins\nvigi.tts/nvigi_tts.h
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/package.py
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/plugin.rc
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/premake.lua
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/resource.h
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/tts.cpp
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/tts.h
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml/versions.h
-	nvigi-sdk-source\source\plugins\nvigi.tts\asqflow\ggml\__pycache__/package.cpython-38.pyc
+	nvigi-sdk-source\source\plugins\nvigi.sd/nvigi_sd.h
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/package.py
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/plugin.rc
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/premake.lua
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/resource.h
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/sd.cpp
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml/versions.h
+	nvigi-sdk-source\source\plugins\nvigi.sd\ggml\__pycache__/package.cpython-38.pyc
+	nvigi-sdk-source\source\plugins\nvigi.tts/nvigi_tts_chatterbox.h
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/package.py
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/plugin.rc
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/premake.lua
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/resource.h
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/tts.cpp
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox/versions.h
+	nvigi-sdk-source\source\plugins\nvigi.tts\chatterbox\__pycache__/package.cpython-38.pyc
 	nvigi-sdk-source\source\samples\nvigi.3d/.gitattributes
 	nvigi-sdk-source\source\samples\nvigi.3d/.gitignore
 	nvigi-sdk-source\source\samples\nvigi.3d/package.py
 	nvigi-sdk-source\source\samples\nvigi.3d/premake.lua
+	nvigi-sdk-source\source\samples\nvigi.3d.sd/package.py
+	nvigi-sdk-source\source\samples\nvigi.3d.sd/premake.lua
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\__pycache__/package.cpython-38.pyc
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src/AssetCameraPresets.cpp
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src/AssetCameraPresets.h
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src/SDUIRenderer.h
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src/main.cpp
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\external\stb/stb_image.h
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\external\stb/stb_image_write.h
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\nvigi/SDContext.cpp
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\nvigi/SDContext.h
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\nvigi/SDContextAssets.cpp
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\nvigi/SDContextRuntime.cpp
+	nvigi-sdk-source\source\samples\nvigi.3d.sd\src\nvigi/SDContextUI.cpp
 	nvigi-sdk-source\source\samples\nvigi.3d\__pycache__/package.cpython-38.pyc
 	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/.gitignore
 	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/01_pull.bat
 	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/02_setup.bat
+	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/02_setup_arm64.bat
 	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/03_build.bat
 	nvigi-sdk-source\source\samples\nvigi.3d\opt-local-donut/CMakeLists.txt
 	nvigi-sdk-source\source\samples\nvigi.3d\src/NVIGISample.cpp
@@ -323,10 +362,6 @@
 	nvigi-sdk-source\source\samples\nvigi.fcall/package.py
 	nvigi-sdk-source\source\samples\nvigi.fcall/premake.lua
 	nvigi-sdk-source\source\samples\nvigi.fcall\__pycache__/package.cpython-38.pyc
-	nvigi-sdk-source\source\samples\nvigi.pipeline/package.py
-	nvigi-sdk-source\source\samples\nvigi.pipeline/pipeline.cpp
-	nvigi-sdk-source\source\samples\nvigi.pipeline/premake.lua
-	nvigi-sdk-source\source\samples\nvigi.pipeline\__pycache__/package.cpython-38.pyc
 	nvigi-sdk-source\source\samples\nvigi.rag/package.py
 	nvigi-sdk-source\source\samples\nvigi.rag/premake.lua
 	nvigi-sdk-source\source\samples\nvigi.rag/rag.cpp
@@ -345,7 +380,10 @@
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\asr/asr.hpp
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\asr/audio.hpp
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\gpt/gpt.hpp
+	nvigi-sdk-source\source\samples\shared\cxx_wrappers\sd/sd.hpp
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\tts/tts.hpp
+	nvigi-sdk-source\source\shared/nvigi_perf.h
+	nvigi-sdk-source\source\shared/perf_telemetry_host.h
 	nvigi-sdk-source\source\shared/sharedVersions.h
 	nvigi-sdk-source\tools/lf2crlf.ps1
 	nvigi-sdk-source\tools/project.tools.xml
@@ -359,4 +397,5 @@
 	nvigi-sdk-source\tools\packman\bootstrap/generate_temp_file_name.ps1
 	nvigi-sdk-source\tools\packman\bootstrap/generate_temp_folder.ps1
 	nvigi-sdk-source\tools\packman\bootstrap/install_package.py
+	nvigi-sdk-source\README.md
 	nvigi-sdk-source\tools\packman\config.packman.xml

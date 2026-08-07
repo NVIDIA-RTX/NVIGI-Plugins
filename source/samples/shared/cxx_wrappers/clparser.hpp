@@ -215,14 +215,16 @@ public:
 
     // Check if a flag/parameter was present on the command line
     // For boolean flags: returns true if flag was present, false otherwise
+    // For params with values: returns true if explicitly set (non-default)
     // Usage: if (parser.has("verbose")) { ... }
     [[nodiscard]] bool has(std::string_view name) const noexcept {
         if (auto it = commands_.find(std::string(name)); it != commands_.end()) {
-            // For flags with empty defaults, "true" means it was present
-            if (it->second.default_value.empty()) {
+            // For boolean flags (empty default, value is "true"/"false")
+            if (it->second.default_value.empty() && 
+                (it->second.value == "true" || it->second.value == "false" || it->second.value.empty())) {
                 return it->second.value == "true";
             }
-            // For parameters with defaults, check if explicitly set
+            // For parameters with values, check if explicitly set
             return !it->second.is_default();
         }
         return false;

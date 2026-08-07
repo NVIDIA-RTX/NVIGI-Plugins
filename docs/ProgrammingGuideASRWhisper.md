@@ -4,11 +4,11 @@ The focus of this guide is on using In-Game Inferencing to integrate an ASR Whis
 
 Please read the [Programming Guide for AI](nvigi_core/docs/ProgrammingGuideAI.md) located in the NVIGI Core package to learn more about overall AI inference API in NVIGI SDK.
 
-> **MIN RUNTIME SPEC:** Note that all Whisper ASR backends require a CPU supporting AVX2 instructions.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
+> **MIN RUNTIME SPEC:** Note that all Whisper ASR backends require a CPU supporting AVX2 instructions when running on x64 platforms.  Support for this instruction extension is ubiquitous in modern gaming CPUs, but older hardware may not support it.
 
 > **NOTE**: It is best to use one GPU inference API (CUDA, Vulkan or D3D12) per application run/process and not switch between them at runtime for optimal performance and stability.
 
-> **IMPORTANT**: This guide might contain pseudo code, for the up to date implementation and source code which can be copy pasted please see the SDK's Basic command line sample [Source Code](../source/samples/nvigi.basic/basic.cpp) and [Docs](Samples.md).  The Basic command-line sample includes the option to record audio and converting it to a text query for an LLM via the ASR plugins.
+> **IMPORTANT**: This guide might contain pseudo code, for the up to date implementation and source code which can be copy pasted please see the SDK's Basic command line sample [Source Code](../source/samples/nvigi.basic/basic.cpp) and [Docs](SamplesBasic.md).  The Basic command-line sample includes the option to record audio and converting it to a text query for an LLM via the ASR plugins.
 
 > **IMPORTANT NOTE: The D3D12 backend (nvigi.plugin.asr.ggml.d3d12.dll) is provided only precompiled as a part of the downloadable binary pack (`nvigi_pack`).  It is not possible for developers to compile the D3D12 backend plugin from source in this release.**
 
@@ -47,7 +47,7 @@ std::cout << "Detected " << sysInfo.getNumAdapters() << " adapters\n";
 
 ## 2.0 OBTAIN ASR INTERFACE
 
-Next, we need to retrieve ASR's API interface based on what variant we need (CPU, CUDA, D3D12, Vulkan etc.)   **NOTE** only the local inference plugins are provided/supported in this early release.  The cloud plugins will be added in a later release:
+Next, we need to retrieve ASR's API interface based on what variant we need (CPU, CUDA, D3D12, Vulkan etc.)   **NOTE:** Cloud backends are not currently supported for ASR; only local inference plugins are available:
 
 > **IMPORTANT NOTE: D3D12 and Vulkan backends are experimental and might not behave or perform as expected.**
 
@@ -1028,7 +1028,7 @@ The C++ wrapper uses RAII for automatic resource management - no manual cleanup 
 
 ## 9.0 UNLOAD INTERFACE(S)
 
-Once ASR is no longer needed each interface should be unloaded like this.  **NOTE** only the local inference plugins are provided/supported in this early release.  The cloud plugins will be added in a later release:
+Once ASR is no longer needed each interface should be unloaded like this.  **NOTE:** Cloud backends are not currently supported for ASR; only local inference plugins need to be unloaded:
 
 ```cpp
 //! Finally, we unload the interface since we no longer need ASR

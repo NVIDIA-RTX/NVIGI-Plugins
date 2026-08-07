@@ -1,0 +1,30 @@
+# Dependencies for get_voice_embeddings.py
+#
+# NOTICE: This project will download and install additional third-party
+# open source software projects. Review the license terms of these open
+# source projects before use.
+#
+# Reproducible / audited builds: after a successful install, optionally run
+#   pip freeze > requirements.lock.txt
+# and ship or CI-install from that lockfile instead of this file.
+#
+# torch / torchaudio versions are tracked exactly to chatterbox-tts==0.1.7's
+# pin (torch==2.6.0). The +cu124 build is selected explicitly via the extra
+# index URL below, otherwise PyPI's default index returns the CPU wheel on
+# Windows (silently — get_voice_embeddings.py would then run on CPU at
+# ~10x slower throughput on a CUDA-capable machine, with no warning).
+# Bump torch + the chatterbox-tts pin together when upgrading.
+#
+# RTX 50-series / Blackwell (sm_120) note: the cu124 wheel does NOT contain
+# sm_120 kernels. The first PyTorch build that ships them is torch>=2.7 with
+# the cu128 wheel index. We deliberately do NOT pin to that here because
+# chatterbox-tts==0.1.7 hard-pins torch==2.6.0 and bumping torch would force a
+# --no-deps install of chatterbox-tts and manual handling of every transitive
+# dep. get_voice_embeddings.py instead detects the sm mismatch at startup and
+# falls back to CPU with a loud warning that tells the user how to install a
+# Blackwell-capable torch manually if they want GPU acceleration.
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124 ; sys_platform == "win32"
+torchaudio==2.6.0+cu124 ; sys_platform == "win32"
+chatterbox-tts==0.1.7
+setuptools<80  # resemble-perth uses pkg_resources at runtime; setuptools 80+ removed pkg_resources from default install
