@@ -578,7 +578,7 @@ public:
                     
                     // Accumulate response
                     if (response_buffer_) {
-                        response_buffer_->append(text);
+                        *response_buffer_ = std::string{ text };
                     }
                 }
                 

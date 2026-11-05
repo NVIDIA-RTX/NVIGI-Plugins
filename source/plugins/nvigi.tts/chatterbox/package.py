@@ -23,32 +23,26 @@ def get_components(externals):
     # Packman rows for this plugin family.
     chatterbox_cpp_ext = [
         {"dep":"chatterbox_cpp_win64", "target":"win-x64", "path":"external/chatterbox",
-         "name":"chatterbox_cpp_win64", "version":"1c2698df", "host_platform":"windows-x86_64"},
+         "name":"chatterbox_cpp_win64", "version":"50958642", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"chatterbox_cpp_win64", "target":"win-arm64", "path":"external/chatterbox-arm64",
-         "name":"chatterbox_cpp_win_arm64", "version":"e24dc21f", "host_platform":"windows-x86_64"},
+        {"dep":"chatterbox_cpp_arm64", "target":"win-arm64", "path":"external/chatterbox-arm64",
+         "name":"chatterbox_cpp_win_arm64", "version":"50958642", "host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
 
     chatterbox_d3d12_ext = [
         {"dep":"chatterbox_d3d12_win64", "target":"win-x64", "path":"external/chatterbox-d3d12",
-         "name":"chatterbox_d3d12_win64", "version":"1c2698df", "host_platform":"windows-x86_64"},
+         "name":"chatterbox_d3d12_win64", "version":"50958642", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"chatterbox_d3d12_win64", "target":"win-arm64", "path":"external/chatterbox-d3d12-arm64",
-         "name":"chatterbox_d3d12_win_arm64", "version":"e24dc21f", "host_platform":"windows-x86_64"},
+        {"dep":"chatterbox_d3d12_arm64", "target":"win-arm64", "path":"external/chatterbox-d3d12-arm64",
+         "name":"chatterbox_d3d12_win_arm64", "version":"50958642", "host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
 
     # nvapi (D3D12 backend dispatches CUDA via NvAPI_D3D12_*); matches the row in nvigi.gpt/ggml/package.py.
     nvapi_ext = [
-        {"dep":"nvapi", "target":"win-x64", "path":"external/nvapi",
-         "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"},
-# NV_ARM64_BEGIN
-        # dep name/path must match nvigi.gpt/ggml/package.py exactly; the generator
-        # aborts if two different deps resolve to the same linkPath (external/nvapi-arm64).
-        {"dep":"nvapi_arm64", "target":"win-arm64", "path":"external/nvapi-arm64",
-         "name":"nvapi_internal_x64_aarch64", "version":"580.87", "host_platform":"windows-x86_64"},
-# NV_ARM64_END
+        {"dep":"nvapi", "target":"all", "path":"external/nvapi",
+         "name":"nvapi", "version":"r615-dev","host_platform":"windows-x86_64"}
     ]
 
     chatterbox_tts_dlls_cuda = {'win-x64': cuptiDlls['win-x64'] + cudaDlls['win-x64'],
@@ -57,8 +51,8 @@ def get_components(externals):
 # NV_ARM64_END
     }
 
-    INCLUDES = ['source/plugins/nvigi.tts/nvigi_tts_chatterbox.h']
-    SOURCES = ['plugins/nvigi.tts/nvigi_tts_chatterbox.h', 'plugins/nvigi.tts/chatterbox']
+    INCLUDES = ['source/plugins/nvigi.tts/nvigi_tts_chatterbox.h', 'source/shared/nvigi_perf.h']
+    SOURCES = ['plugins/nvigi.tts/nvigi_tts_chatterbox.h', 'plugins/nvigi.tts/chatterbox', 'shared']
     MODELS = ['nvigi.plugin.tts.chatterbox-ggml']
     DATA = ['nvigi.tts/chatterbox/spk_emb',
             'nvigi.tts/chatterbox/voice_cloning']

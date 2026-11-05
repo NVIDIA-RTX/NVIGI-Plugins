@@ -174,6 +174,14 @@
 			"NVIGI_CUDA_MIN_DRIVER_MAJOR=555",
 			"NVIGI_CUDA_MIN_DRIVER_MINOR=85",
 			"NVIGI_CUDA_MIN_DRIVER_BUILD=0",
+			-- NV_GPU_ARCHITECTURE_GB200 from nvapi.h - system caps report the raw NVAPI architecture id.
+			"NVIGI_BLACKWELL_GPU_ARCH=0x000001B0",
+			-- The prebuilt llama.cpp CUDA backend is compiled with CUDA 13.4 and ships no Blackwell SASS,
+			-- so on Blackwell the driver has to JIT its PTX - which only works from the CUDA 13.4 driver
+			-- generation on. Applied by gpt/embed ggml.cuda only when a Blackwell adapter is present.
+			"NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MAJOR=616",
+			"NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MINOR=92",
+			"NVIGI_LLAMACPP_CUDA_MIN_DRIVER_BUILD=0",
 			"NVIGI_D3D12_MIN_DRIVER_MAJOR=580",
 			"NVIGI_D3D12_MIN_DRIVER_MINOR=61",
 			"NVIGI_D3D12_MIN_DRIVER_BUILD=0"

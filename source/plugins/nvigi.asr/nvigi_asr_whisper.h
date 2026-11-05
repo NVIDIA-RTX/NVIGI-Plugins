@@ -95,4 +95,45 @@ NVIGI_VALIDATE_STRUCT(ASRWhisperCapabilitiesAndRequirements)
 
 using IAutoSpeechRecognition = InferenceInterface;
 
+//! ASR (Whisper) performance metrics.
+//!
+//! Chained to nvigi::PerformanceEvent via BaseStructure.next, delivered with
+//! PerformanceEventKind::eIntervalReport and eventName "asr.evaluate" ONCE PER STREAM (one complete
+//! utterance). Whisper streaming runs many sliding-window inferences per stream; fields are totals.
+//! Receivers locate it with findStruct<ASRWhisperPerformanceData>(event). See <nvigi_perf.h>.
+//!
+//! {08694A09-7B04-46AE-B63C-9D53285E2685}
+struct alignas(8) ASRWhisperPerformanceData {
+    ASRWhisperPerformanceData() {};
+    NVIGI_UID(UID({ 0x08694a09, 0x7b04, 0x46ae,{ 0xb6, 0x3c, 0x9d, 0x53, 0x28, 0x5e, 0x26, 0x85 } }), kStructVersion1)
+
+    float contextStallMs{};       // stream start -> first inference. Startup overhead: audio buffering + worker spin-up.
+    float timeToFirstTextMs{};    // stream start -> first non-empty segment delivered. Counts no-speech
+                                  // markers ([BLANK_AUDIO]) the app may strip, so it is a delivery time
+                                  // rather than a "user saw words" time. 0 if no segment was produced.
+    float inferenceTimeMs{};      // total compute: summed whisper_full time over every window. Excludes idle waiting.
+    float wallClockMs{};          // stream span. NOT compute - for live mic this is mostly the user talking.
+
+    uint32_t inputAudioMs{};      // speech duration. New audio only: excludes sliding overlap and silence padding.
+    uint32_t outputTextByteSize{};// UTF-8 bytes of final transcript (finalized segments only, not interim partials).
+    uint32_t outputTokens{};      // tokens across finalized segments. With inputAudioMs gives speech density.
+    uint32_t windowCount{};       // whisper_full calls. Denominator for per-inference cost; also catches starvation.
+    uint64_t qpcStartTicks{};     // stream-start tick, same clock as PerformanceEvent::qpcTicks.
+
+    // Derived metrics are intentionally omitted (compute at the consumer):
+    //   compute RTF        = inferenceTimeMs / inputAudioMs
+    //                        < 1.0 means the backend keeps up with real-time speech. THE headroom number.
+    //   per-window cost    = inferenceTimeMs / windowCount
+    //                        cost of one sliding-window inference. Total scales with windowCount, i.e. with
+    //                        1/stepMs, so raising stepMs is the direct lever on total compute.
+    //   idle fraction      = 1 - inferenceTimeMs / wallClockMs
+    //                        share of the stream the worker sat waiting for audio. Near 0 = saturated.
+    //   audio starvation   = windowCount vs wallClockMs / stepMs (your configured stepMs)
+    //                        well under expected -> the app was not feeding audio fast enough.
+
+    //! v2+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+};
+
+NVIGI_VALIDATE_STRUCT(ASRWhisperPerformanceData)
+
 }

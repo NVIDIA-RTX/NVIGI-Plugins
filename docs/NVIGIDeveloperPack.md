@@ -13,13 +13,13 @@ In order to avoid making the prebuilt binary release pack very large, the pack d
 
 ### Cloud Models
 
-The supported cloud models in this release include:
+The following cloud model card is provided as an example of using the cloud plugin with an external, OpenAI-compatible service:
 
 | Plugin | Model Name | GUID | URL |
 | ------ | ---------- | ---- | --- |
-| nvigi.plugin.gpt.cloud.rest | Llama3.1 8b Instruct | 40EE38B1-D89E-4B5C-A85C-B82FAB7541B9 | https://integrate.api.nvidia.com/v1/chat/completions |
-| | Nemotron Mini 4B | 8E31808B-C182-4016-9ED8-64804FF5B40D | https://integrate.api.nvidia.com/v1/chat/completions |
-| | gpt-3.5-turbo | E9102ACB-8CD8-4345-BCBF-CCF6DC758E58 | https://api.openai.com/v1/chat/completions | 
+| nvigi.plugin.gpt.cloud.rest | gpt-6-luna | 19414A39-25F7-2A2B-DDBA-29066581A669 | https://api.openai.com/v1/chat/completions |
+
+> NOTE: This card is an untested example. It requires your own OpenAI API key, and the model name and supported request parameters may change on the provider's side.
 
 ### SDK Pack-included, Public Models
 

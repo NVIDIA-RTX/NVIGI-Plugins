@@ -17,10 +17,10 @@ def get_components(externals):
     # Packman rows for this plugin family (x64).
     llamacpp_ext = [
         {"dep":"llamacpp", "target":"win-x64", "path":"external/llama.cpp",
-         "name":"llamacpp", "version":"2ce8341_x64-windows", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"e70b713_x64-windows", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"llamacpp", "target":"win-arm64", "path":"external/llama.cpp-arm64",
-         "name":"llamacpp", "version":"eb89b25_arm64-windows","host_platform":"windows-x86_64"},
+        {"dep":"llamacpp-arm64", "target":"win-arm64", "path":"external/llama.cpp-arm64",
+         "name":"llamacpp", "version":"e70b713_arm64-windows","host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
     

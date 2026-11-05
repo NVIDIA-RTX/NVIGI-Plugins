@@ -1,5 +1,24 @@
 # Release Notes
 
+## 1.8.0 Release
+NEW FEATURES AND BEHAVIOR/INTERFACE CHANGES:
+- Support for Parakeet model in NVIGI ASR plugin
+- Single Visual Studio solution for x64 and arm64 target platforms
+- Native support for stable diffusion plugin and sample in Windows on ARM.
+- Enabling GPT 6 Luna via the GPT cloud plugin.
+- CUDA occupancy knobs in Vulkan graphics using the public extension
+- (Preview) new, more robust model downloading script.
+
+MAINTENANCE/BUG FIXES:
+- Updates to whispercpp and llamacpp
+- Fixed crash in multi-GPU scenarios
+- Moving both x64 and arm64 builds to CUDA 13.4
+- Fix to 3D sample UI to handle Chinese characters
+>KNOWN ISSUES:
+>- Windows on ARM: native ARM64 and x64-on-ARM emulation: SD sample Debug builds. The Stable Diffusion 3D sample may fail at CreateDXGIFactory2 when using D3D12 rendering in a Debug build on ARM64 systems, including x64 builds running under emulation. To work around this, change instanceParams.enableDebugRuntime = true; to instanceParams.enableDebugRuntime = false; in source/samples/nvigi.3d.sd/src/nvigi/SDContextRuntime.cpp, then rebuild. This disables DXGI debug support while retaining the Debug build configuration.
+>- GPT Vulkan backend on Blackwell, Windows: Model loading may trigger a GPU context-switch timeout, Vulkan device loss, and application termination when using Vulkan rendering and Vulkan GPT inference together. Observed on N1X and x64 systems with 620+, and will be fixed in a future driver update.
+>- GPT CUDA backend on Windows on ARM, native ARM64 and x64 emulation: Model loading may hang indefinitely when CUDA in Graphics (CiG) is enabled. Disabling CiG avoids the hang in our tests. This will be fixed with a future driver update.
+
 ## 1.7.0 Release
 >NEW FEATURES AND BEHAVIOR/INTERFACE CHANGES:
 >- RTX Spark Developer Preview: This release introduces support for the RTX Spark and Windows on ARM.  Information on building and running on the platform can be found in the [Building and Debugging](BuildingAndDebugging.md) document.  As this is a Developer Preview, some functionality may be limited and this will be noted in documentation, including this file.

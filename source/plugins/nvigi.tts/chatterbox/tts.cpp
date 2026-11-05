@@ -16,6 +16,8 @@
 #include "source/utils/nvigi.ai/ai.h"
 #include "source/plugins/nvigi.tts/chatterbox/versions.h"
 #include "source/utils/nvigi.ai/ai_data_helpers.h"
+#include "source/shared/nvigi_perf.h"
+#include "source/shared/perf_telemetry_host.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -38,6 +40,7 @@
 #include "chatterbox_helper.h"
 // Backend-specific includes
 #if GGML_USE_CUDA
+#include "source/shared/nvigi_cuda_driver.h"
 #include "source/core/nvigi.api/nvigi_cuda.h"
 #include "source/utils/nvigi.hwi/cuda/runtime_context_scope.h"
 #include "source/utils/nvigi.hwi/cuda/push_poppable_cuda_context.h"
@@ -54,6 +57,7 @@ extern "C" ggml_backend_reg_t ggml_backend_cuda_reg(void);
 #elif defined(GGML_USE_VULKAN)
 #include "source/core/nvigi.api/nvigi_vulkan.h"
 #include "external/vulkanSDK/include/vulkan/vulkan.h"
+#include "source/shared/nvigi_vulkan_scheduling.h"
 // Extern declaration for ggml_set_vk_params - function is compiled in chatterbox_cpp/ggml-vulkan.cpp
 // but not declared in the public header. This allows us to inject Vulkan context for CIG support.
 extern void ggml_set_vk_params(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue cmd_queue_direct, VkQueue cmd_queue_compute, VkQueue cmd_queue_copy,
@@ -699,6 +703,8 @@ struct ChatterboxContext
     void onDestroyContext() {};
 
     ITextToSpeech api{};
+    nvigi::IPerformanceTelemetry perfApi{};
+    nvigi::PerfTelemetryHost perfHost{};
 
     PluginID feature{};
 
@@ -717,6 +723,8 @@ struct ChatterboxContext
     nvigi::IHWICuda* icig{};
 #elif defined(GGML_USE_VULKAN)
     nvigi::system::ISystem* isystem{};
+    nvigi::IHWIVulkan* ihwiVulkan{};
+    VkDevice schedulingDevice = VK_NULL_HANDLE;
 #elif defined(GGML_USE_D3D12)
     nvigi::system::ISystem* isystem{};
     nvigi::IHWID3D12* iscg{};  // D3D12 HWI interface for scheduling mode
@@ -732,6 +740,51 @@ nvigi::Result cancelAsyncEvaluation(nvigi::InferenceExecutionContext* execCtx);
 
 //! Define our plugin, make sure to update version numbers in versions.h
 NVIGI_PLUGIN_DEFINE("nvigi.plugin.tts.chatterbox-ggml", Version(VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH), Version(API_MAJOR, API_MINOR, API_PATCH), chatterbox, ChatterboxContext)
+
+//! Per-synthesis telemetry, reported once as TTSChatterboxPerformanceData. Local to one runInference
+//! call - the text is complete on entry, so the whole span is compute except the host's own audio
+//! callbacks (callbackMs), and nothing needs to persist.
+struct SynthPerfInfo
+{
+    std::chrono::steady_clock::time_point start{ std::chrono::steady_clock::now() };
+    uint64_t qpcStartTicks{ nvigi::PerfTelemetryHost::nowTicks() };
+    float    contextStallMs{};
+    float    timeToFirstAudioMs{};
+    float    callbackMs{};        // time inside the host's audio callbacks, subtracted from inferenceTimeMs
+    uint64_t outputAudioSamples{};
+    uint32_t promptByteSize{};
+    uint32_t chunkCount{};
+
+    float elapsedMs() const
+    {
+        return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+};
+
+//! Dispatched only from the success exit of runInference. All four cancel paths also return
+//! kResultOk, so guarding on the result code instead would emit truncated reports.
+void emitTtsSynthPerf(nvigi::InferenceExecutionContext* execCtx, const SynthPerfInfo& perf)
+{
+    auto& ctx = (*chatterbox::getContext());
+
+    nvigi::TTSChatterboxPerformanceData tpd{};
+    tpd.contextStallMs = perf.contextStallMs;
+    tpd.timeToFirstAudioMs = perf.timeToFirstAudioMs;
+    tpd.inferenceTimeMs = perf.elapsedMs() - perf.callbackMs;
+    tpd.promptByteSize = perf.promptByteSize;
+    tpd.outputAudioMs = (uint32_t)(perf.outputAudioSamples * 1000ull / kSampleRate);
+    tpd.chunkCount = perf.chunkCount;
+    tpd.qpcStartTicks = perf.qpcStartTicks;
+
+    nvigi::PerformanceEvent ev{};
+    nvigi::PerfTelemetryHost::fillTimestamps(ev);
+    ev.pluginId = ctx.feature;
+    ev.instanceHandle = execCtx->instance;
+    ev.eventKind = static_cast<uint32_t>(nvigi::PerformanceEventKind::eIntervalReport);
+    ev.eventName = "tts.evaluate";
+    ev.chain(tpd);
+    ctx.perfHost.emit(ev);
+}
 
 nvigi::Result stopAndJoinAsyncJob(nvigi::chatterbox::InferenceContext* instanceData)
 {
@@ -831,6 +884,9 @@ nvigi::Result chatterboxDestroyInstance(const nvigi::InferenceInstance* instance
     {
         return stopResult;
     }
+
+    // After the worker is joined, so no tts.evaluate can trail this event.
+    ctx->perfHost.emit(nvigi::PerformanceEventKind::eInstanceDestroyed, instance, ctx->feature, "tts.destroyInstance");
 
 #if GGML_USE_CUDA
     {
@@ -1257,6 +1313,10 @@ nvigi::Result chatterboxCreateInstance(const nvigi::NVIGIParameter* _params, nvi
     }
 
 #if defined(GGML_USE_VULKAN)
+    if (vkParams)
+    {
+        vulkan::configureScheduling<chatterbox::getContext>(vkParams, plugin::getContext()->framework);
+    }
     NVIGI_LOG_INFO("TTS Pipeline initialized with Vulkan backend successfully");
 #elif defined(GGML_USE_D3D12)
     NVIGI_LOG_INFO("TTS Pipeline initialized with D3D12 backend successfully");
@@ -1276,6 +1336,8 @@ nvigi::Result chatterboxCreateInstance(const nvigi::NVIGIParameter* _params, nvi
     instance->cancelAsyncEvaluation = chatterbox::cancelAsyncEvaluation;
     
     *_instance = instance;
+
+    ctx.perfHost.emit(nvigi::PerformanceEventKind::eInstanceCreated, instance, ctx.feature, "tts.createInstance");
 
     return kResultOk;
 }
@@ -1576,8 +1638,12 @@ nvigi::Result chatterboxEvaluate(nvigi::InferenceExecutionContext* execCtx, bool
 
         auto instanceData = (nvigi::chatterbox::InferenceContext*)(execCtx->instance->data);
         auto runtimeParams = nvigi::castTo<TTSChatterboxRuntimeParameters>(execCtx->runtimeParameters);
+
+        SynthPerfInfo perf{}; // stamps the start; scoped to this one synthesis
+
         // Copy all values needed for async execution to avoid dangling references
         std::string prompt = std::string(promptInput->getUTF8Text());
+        perf.promptByteSize = (uint32_t)prompt.size();
         std::string speaker_json_path = runtimeParams->speaker_json_path ? runtimeParams->speaker_json_path : "";
         int32_t max_new_tokens = runtimeParams->max_new_tokens;
         int32_t gpu_device = runtimeParams->gpu_device;
@@ -2028,6 +2094,9 @@ nvigi::Result chatterboxEvaluate(nvigi::InferenceExecutionContext* execCtx, bool
 
         bool anyAudioGenerated = false;
 
+        // Everything above is per-call setup: speaker-embedding load, pipeline params, chunking.
+        perf.contextStallMs = perf.elapsedMs();
+
         for (size_t i = 0; i < chunks.size(); i++)
         {
             // Check for cancellation before each chunk
@@ -2136,7 +2205,15 @@ nvigi::Result chatterboxEvaluate(nvigi::InferenceExecutionContext* execCtx, bool
                               i + 1, chunks.size(), chunkWav.size(),
                               chunkState == nvigi::kInferenceExecutionStateDone ? "Done" : "DataPending");
 
+            // Stamped before the callback: the audio is ready here, what the app does with it is its own cost.
+            if (perf.chunkCount == 0) perf.timeToFirstAudioMs = perf.elapsedMs();
+            perf.outputAudioSamples += chunkWav.size();
+            perf.chunkCount++;
+
+            // The callback is the app's time too: timed here and left out of inferenceTimeMs.
+            const auto callbackStart = std::chrono::steady_clock::now();
             const auto callbackState = triggerCallback(execCtx, chunkWav, chunkState);
+            perf.callbackMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - callbackStart).count();
             chatterbox_free_buffer(chunkAudio);
 
             if (callbackState == nvigi::kInferenceExecutionStateCancel)
@@ -2161,6 +2238,8 @@ nvigi::Result chatterboxEvaluate(nvigi::InferenceExecutionContext* execCtx, bool
             triggerCallback(execCtx, {}, nvigi::kInferenceExecutionStateInvalid);
             return kResultInvalidState;
         }
+
+        emitTtsSynthPerf(execCtx, perf);
 
         return kResultOk;
     };
@@ -2346,6 +2425,14 @@ nvigi::Result cancelAsyncEvaluation(nvigi::InferenceExecutionContext* execCtx)
 {
     NVIGI_CATCH_EXCEPTION(chatterboxCancelAsyncEvaluation(execCtx));
 }
+nvigi::Result registerPerfCallback(nvigi::PFun_nvigiPerformanceCallback* cb, void* userData, nvigi::PerformanceCallbackHandle* outHandle)
+{
+    NVIGI_CATCH_EXCEPTION((*chatterbox::getContext()).perfHost.registerCallback(cb, userData, outHandle));
+}
+nvigi::Result unregisterPerfCallback(nvigi::PerformanceCallbackHandle handle)
+{
+    NVIGI_CATCH_EXCEPTION((*chatterbox::getContext()).perfHost.unregisterCallback(handle));
+}
 } // chatterbox
 
 //! Main entry point - get information about our plugin
@@ -2372,7 +2459,8 @@ Result nvigiPluginGetInfo(nvigi::framework::IFramework* framework, nvigi::plugin
 #endif
     info.author = "NVIDIA";
     info.build = GIT_BRANCH_AND_LAST_COMMIT;
-    info.interfaces = { plugin::getInterfaceInfo<ITextToSpeech>()};
+    info.interfaces = { plugin::getInterfaceInfo<ITextToSpeech>(),
+                        plugin::getInterfaceInfo<nvigi::IPerformanceTelemetry>() };
 
     // Always the same OS requirements
     info.minOS = { NVIGI_DEF_MIN_OS_MAJOR, NVIGI_DEF_MIN_OS_MINOR, NVIGI_DEF_MIN_OS_BUILD };
@@ -2390,6 +2478,8 @@ Result nvigiPluginGetInfo(nvigi::framework::IFramework* framework, nvigi::plugin
 
     // NVIDIA GPU required for CUDA
     info.requiredVendor = VendorId::eNVDA;
+
+    plugin::applyArm64CudaDriverMinimum(info.minDriver, ctx.isystem->getSystemCaps()->flags);
 
     // Must release, as we may not have the chance to release it later if we are not registered
     framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
@@ -2495,6 +2585,11 @@ Result nvigiPluginRegister(framework::IFramework* framework)
 
     framework->addInterface(ctx.feature, &ctx.api, 0);
 
+    // Add performance telemetry interface
+    ctx.perfApi.registerCallback = chatterbox::registerPerfCallback;
+    ctx.perfApi.unregisterCallback = chatterbox::unregisterPerfCallback;
+    framework->addInterface(ctx.feature, &ctx.perfApi, 0);
+
     return kResultOk;
 }
 
@@ -2524,6 +2619,13 @@ Result nvigiPluginDeregister()
         ctx.icig = nullptr;
     }
 #elif defined(GGML_USE_VULKAN)
+    ggml_set_vk_dispatch_callback(nullptr);
+    ctx.schedulingDevice = VK_NULL_HANDLE;
+    if (ctx.ihwiVulkan)
+    {
+        framework::releaseInterface(plugin::getContext()->framework, plugin::hwi::vulkan::kId, ctx.ihwiVulkan);
+        ctx.ihwiVulkan = nullptr;
+    }
     framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
     ctx.isystem = nullptr;
 #elif defined(GGML_USE_D3D12)

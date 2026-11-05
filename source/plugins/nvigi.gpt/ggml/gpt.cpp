@@ -42,6 +42,7 @@ using json = nlohmann::json;
 #include <log.h>
 
 #if GGML_USE_CUBLAS
+#include "source/shared/nvigi_cuda_driver.h"
 #include "source/core/nvigi.api/nvigi_cuda.h"
 #include "source/utils/nvigi.hwi/cuda/push_poppable_cuda_context.h"
 #include "source/utils/nvigi.hwi/cuda/runtime_context_scope.h"
@@ -61,6 +62,7 @@ using PFun_commandListAction = void(ID3D12CommandList* pCommandList, int action)
 #elif defined GGML_USE_VULKAN
 #include "external/vulkanSDK/include/vulkan/vulkan.h"
 #include "source/core/nvigi.api/nvigi_vulkan.h"
+#include "source/shared/nvigi_vulkan_scheduling.h"
 #endif
 
 // Server API - available for all backends
@@ -420,6 +422,9 @@ struct GPTContext
 
 #ifdef GGML_USE_CUBLAS
     nvigi::IHWICuda* icig{};
+#elif defined(GGML_USE_VULKAN)
+    nvigi::IHWIVulkan* ihwiVulkan{};
+    VkDevice schedulingDevice = VK_NULL_HANDLE;
 #elif defined(GGML_USE_D3D12)
     nvigi::IHWID3D12* iscg{};
 #endif
@@ -1552,7 +1557,11 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
                 targetDevice = 0;
                 NVIGI_LOG_WARN("Failed to query current device, defaulting to device 0");
             }
-            cudaParams = &_dummy;
+            // CIG dictates the device; keep the caller's params so its callbacks still reach the server
+            if (!cudaParams)
+            {
+                cudaParams = &_dummy;
+            }
         }
         else if (cudaParams)
         {
@@ -1756,6 +1765,13 @@ nvigi::Result ggmlCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::In
         delete instanceData;
         return kResultInvalidState;
     }
+
+#if defined(GGML_USE_VULKAN)
+    if (vkParams)
+    {
+        vulkan::configureScheduling<gpt::getContext>(vkParams, plugin::getContext()->framework);
+    }
+#endif
 
     // Start the server inference loop
     llama_server_start(instanceData->serverHandle);
@@ -2807,6 +2823,7 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
 
     // Check if we have an NV adapter available and if so, set the minimum GPU architecture and driver version
     bool hasNVAdapter = false;
+    bool hasBlackwellAdapter = false;
     const nvigi::system::SystemCaps* caps = ctx.isystem->getSystemCaps();
     for (uint32_t i = 0; i < caps->adapterCount; i++)
     {
@@ -2814,12 +2831,21 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
         if (adapter->vendor == VendorId::eNVDA)
         {
             hasNVAdapter = true;
-            break;
+            hasBlackwellAdapter |= adapter->architecture >= NVIGI_BLACKWELL_GPU_ARCH;
         }
     }
-
+    
 #ifdef GGML_USE_CUBLAS
     info.minDriver = { NVIGI_CUDA_MIN_DRIVER_MAJOR, NVIGI_CUDA_MIN_DRIVER_MINOR, NVIGI_CUDA_MIN_DRIVER_BUILD };
+    //! The prebuilt llama.cpp CUDA backend is built with CUDA 13.4 but ships no Blackwell SASS, so
+    //! there the driver has to JIT its PTX and that only works from the CUDA 13.4 driver generation
+    //! on. Pre-Blackwell parts load the prebuilt cubins directly, so they keep the regular min spec.
+    //! ARM64 uses the separate CUDA driver floor applied below.
+    if (hasBlackwellAdapter && !((caps->flags & SystemFlags::eARM64Native) || (caps->flags & SystemFlags::eARM64Emu)))
+    {
+        info.minDriver = { NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MAJOR, NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MINOR, NVIGI_LLAMACPP_CUDA_MIN_DRIVER_BUILD };
+    }
+    plugin::applyArm64CudaDriverMinimum(info.minDriver, caps->flags);
     info.minGPUArch = { NVIGI_CUDA_MIN_GPU_ARCH };
     info.requiredVendor = VendorId::eNVDA;
 
@@ -2920,6 +2946,14 @@ Result nvigiPluginDeregister()
     ctx.iscg = nullptr;
     framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
     ctx.isystem = nullptr;
+#elif defined(GGML_USE_VULKAN)
+    ggml_set_vk_dispatch_callback(nullptr);
+    ctx.schedulingDevice = VK_NULL_HANDLE;
+    if (ctx.ihwiVulkan)
+    {
+        framework::releaseInterface(plugin::getContext()->framework, plugin::hwi::vulkan::kId, ctx.ihwiVulkan);
+        ctx.ihwiVulkan = nullptr;
+    }
 #endif
 
     llama_server_backend_free();

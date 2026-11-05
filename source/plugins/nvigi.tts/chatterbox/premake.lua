@@ -55,11 +55,11 @@ project "nvigi.plugin.tts.chatterbox-ggml.cuda"
 	filter { "platforms:ARM64" }
 		includedirs {
 			externaldir .. "chatterbox-arm64/include",
-			externaldir .. "cuda-arm64/include/nvtx3",
-			externaldir .. "cuda-arm64/include",
+			externaldir .. "cuda/include/nvtx3",
+			externaldir .. "cuda/include",
 		}
 		libdirs {
-			externaldir .."cuda-arm64/lib/arm64",
+			externaldir .."cuda/lib/arm64",
 			externaldir .."chatterbox-arm64/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug/gpu\", \"RelWithDebInfo/gpu\")}",
 		}
 		links { "cuda.lib", "cudart.lib", "cublas.lib"}
@@ -68,7 +68,6 @@ project "nvigi.plugin.tts.chatterbox-ggml.cuda"
 
 	links { 
 		"chatterbox.lib",
-		"common.lib",
 		"cpp-httplib.lib",
 		"ggml.lib",
 		"ggml-base.lib",
@@ -141,7 +140,6 @@ project "nvigi.plugin.tts.chatterbox-ggml.vk"
 
 	links { 
 		"chatterbox.lib",
-		"common.lib",
 		"cpp-httplib.lib",
 		"ggml.lib",
 		"ggml-base.lib",

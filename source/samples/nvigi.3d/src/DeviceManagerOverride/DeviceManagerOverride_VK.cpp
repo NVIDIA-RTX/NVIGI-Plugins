@@ -5,6 +5,8 @@
 #include <donut/app/DeviceManager_VK.h>
 #include <donut/core/log.h>
 
+#include "source/shared/nvigi_vulkan_occupancy_priority.h"
+
 #if DONUT_WITH_VULKAN
 
 class DeviceManagerOverride_VK : public DeviceManager_VK
@@ -72,6 +74,7 @@ DeviceManagerOverride_VK::DeviceManagerOverride_VK(bool enableCiG)
     optionalExtensions.device.insert("VK_KHR_shader_integer_dot_product");
     optionalExtensions.device.insert("VK_KHR_pipeline_executable_properties");
     optionalExtensions.device.insert("VK_KHR_maintenance4");
+    optionalExtensions.device.insert(VK_NV_COMPUTE_OCCUPANCY_PRIORITY_EXTENSION_NAME);
 
     
     // Add CIG (Compute in Graphics) extensions if CIG is enabled
@@ -131,6 +134,7 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
     bool shaderFloat16Int8Supported = false;
     bool subgroupSizeControlSupported = false;
     bool externalComputeQueueSupported = false;
+    bool computeOccupancyPriorityExtensionSupported = false;
 
     log::message(m_DeviceParams.infoLogSeverity, "Enabled Vulkan device extensions:");
     for (const auto& ext : enabledExtensions.device)
@@ -175,6 +179,8 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
             subgroupSizeControlSupported = true;
         else if (ext == VK_NV_EXTERNAL_COMPUTE_QUEUE_EXTENSION_NAME)
             externalComputeQueueSupported = true;
+        else if (ext == VK_NV_COMPUTE_OCCUPANCY_PRIORITY_EXTENSION_NAME)
+            computeOccupancyPriorityExtensionSupported = true;
     }
 
 #define APPEND_EXTENSION(condition, desc) if (condition) { (desc).pNext = pNext; pNext = &(desc); }  // NOLINT(cppcoreguidelines-macro-usage)
@@ -187,15 +193,29 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
     auto maintenance4Features = vk::PhysicalDeviceMaintenance4Features();
     // Determine support for aftermath
     auto aftermathPhysicalFeatures = vk::PhysicalDeviceDiagnosticsConfigFeaturesNV();
+    VkPhysicalDeviceComputeOccupancyPriorityFeaturesNV computeOccupancyPriorityFeatures = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_OCCUPANCY_PRIORITY_FEATURES_NV
+    };
 
     // Put the user-provided extensiofaftermathFeaturesn structure at the end of the chain
     pNext = m_DeviceParams.physicalDeviceFeatures2Extensions;
     APPEND_EXTENSION(true, bufferDeviceAddressFeatures);
     APPEND_EXTENSION(maintenance4Supported, maintenance4Features);
     APPEND_EXTENSION(aftermathSupported, aftermathPhysicalFeatures);
+    APPEND_EXTENSION(computeOccupancyPriorityExtensionSupported, computeOccupancyPriorityFeatures);
 
     physicalDeviceFeatures2.pNext = pNext;
     m_VulkanPhysicalDevice.getFeatures2(&physicalDeviceFeatures2);
+
+    const bool computeOccupancyPrioritySupported =
+        computeOccupancyPriorityExtensionSupported &&
+        computeOccupancyPriorityFeatures.computeOccupancyPriority;
+    if (computeOccupancyPriorityExtensionSupported && !computeOccupancyPrioritySupported)
+    {
+        enabledExtensions.device.erase(VK_NV_COMPUTE_OCCUPANCY_PRIORITY_EXTENSION_NAME);
+        log::warning("%s is present but its feature is unavailable",
+            VK_NV_COMPUTE_OCCUPANCY_PRIORITY_EXTENSION_NAME);
+    }
 
     std::unordered_set<int> uniqueQueueFamilies = {
         m_GraphicsQueueFamily };
@@ -348,6 +368,11 @@ bool DeviceManagerOverride_VK::createDeviceCustom()
     {
         externalComputeQueueCreateInfo.pNext = deviceCreatePNext;
         deviceCreatePNext = &externalComputeQueueCreateInfo;
+    }
+    if (computeOccupancyPrioritySupported)
+    {
+        computeOccupancyPriorityFeatures.pNext = deviceCreatePNext;
+        deviceCreatePNext = &computeOccupancyPriorityFeatures;
     }
 
     auto deviceDesc = vk::DeviceCreateInfo()

@@ -29,6 +29,7 @@
 #include "cxx_wrappers/d3d12.hpp"
 #include "cxx_wrappers/vulkan.hpp"
 #include "cxx_wrappers/sd/sd.hpp"
+#include "Vram.hpp"
 
 namespace donut::engine
 {
@@ -136,7 +137,7 @@ public:
         std::function<void()> invalidateMaterialCaches = nullptr,
         std::function<void(const AssetInfo&)> assetSelected = nullptr);
 
-    void GetVRAMStats(size_t& current, size_t& budget) const;
+    bool GetVRAMStats(size_t& current, size_t& budget) const;
     static void PresentEnd(donut::app::DeviceManager& manager, uint32_t frameIndex);
 
 private:
@@ -228,7 +229,7 @@ private:
     nvrhi::RefCountPtr<ID3D12CommandQueue> m_d3d12Queue;
     nvrhi::RefCountPtr<ID3D12CommandQueue> m_d3d12ComputeQueue;
     nvrhi::RefCountPtr<ID3D12CommandQueue> m_d3d12CopyQueue;
-    nvrhi::RefCountPtr<IDXGIAdapter3> m_targetAdapter;
+    nvigi::samples::VideoMemoryInfo m_videoMemory;
     nvigi::d3d12::D3D12Config m_d3d12Config{};
     nvigi::vulkan::VulkanConfig m_vulkanConfig{};
 
@@ -238,6 +239,7 @@ private:
     nvrhi::GraphicsAPI m_api = nvrhi::GraphicsAPI::D3D12;
     int m_adapter = -1;
     size_t m_maxVRAMMb = 0;
+    bool m_hasVRAMBudget = false;
     bool m_useCiG = true;
     bool m_skipModelLoad = false;
     uint32_t m_schedulingMode = nvigi::SchedulingMode::kPrioritizeCompute;

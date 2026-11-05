@@ -82,7 +82,15 @@ if not exist "%VS_PATH%" (
 
 for /f "delims=" %%F in ('dir /b /s "%VS_PATH%\vsdevcmd.bat" 2^>nul') do set VSDEVCMD_PATH=%%F
 echo ********Executing %VSDEVCMD_PATH%********
+if not defined VSDEVCMD_PATH (
+    echo ERROR: Visual Studio Developer Command Prompt script not found.
+    exit /b 1
+)
 call "%VSDEVCMD_PATH%"
+if errorlevel 1 (
+    echo ERROR: Visual Studio environment setup failed.
+    exit /b 1
+)
 goto :SetVSEnvFinished
 
 :ErrorExit
@@ -97,3 +105,10 @@ if exist .\_project\vs2022\nvigi.sln (
 ) else (
     msbuild .\_project\vs2017\nvigi.sln /m /t:%bld% /property:Configuration=%cfg%
 )
+
+if errorlevel 1 (
+    echo ERROR: Plugins build failed.
+    exit /b 1
+)
+
+exit /b 0

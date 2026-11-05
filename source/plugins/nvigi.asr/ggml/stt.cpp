@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 //
 
+#include <cstring>
 #include <future>
 
 // premake determines the include path
 #include <whisper.h>
+#include <parakeet.h>
 
 #include "source/core/nvigi.api/nvigi.h"
 #include "source/core/nvigi.api/nvigi_io.h"
@@ -24,12 +26,15 @@
 #include "source/plugins/nvigi.asr/ggml/stt.h"
 #include "source/utils/nvigi.ai/ai_data_helpers.h"
 #include "source/utils/nvigi.hwi/cuda/runtime_context_scope.h"
+#include "source/shared/nvigi_perf.h"
+#include "source/shared/perf_telemetry_host.h"
 
 #include "nvtx3/nvtx3.hpp"
 
 using json = nlohmann::json;
 
 #if GGML_USE_CUBLAS
+#include "source/shared/nvigi_cuda_driver.h"
 #include "source/core/nvigi.api/nvigi_cuda.h"
 #include "source/utils/nvigi.hwi/cuda/push_poppable_cuda_context.h"
 #include <cuda.h>
@@ -70,6 +75,7 @@ extern void ggml_d3d12_set_params(const ggml_d3d12_ctx& ctx);
 #elif defined GGML_USE_VULKAN
 #include "external/vulkanSDK/include/vulkan/vulkan.h"
 #include "source/core/nvigi.api/nvigi_vulkan.h"
+#include "source/shared/nvigi_vulkan_scheduling.h"
 extern void ggml_set_vk_params(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue cmd_queue_direct, VkQueue cmd_queue_compute, VkQueue cmd_queue_copy,
     nvigi::PFun_allocateMemoryCallback* allocateMemory, nvigi::PFun_freeMemoryCallback* freeMemory,
     void* userContextAlloc, void* userContextFree);
@@ -109,7 +115,7 @@ static uint32_t replace_all(std::string& str, const std::string& search_str, con
     return num_replaced;
 }
 
-static void whisperLogCallback(ggml_log_level level, const char* text, void* user_data) 
+static std::string ggmlLogText(const char* text)
 {
     std::string msg(text);
 #if defined(GGML_USE_D3D12)
@@ -119,6 +125,12 @@ static void whisperLogCallback(ggml_log_level level, const char* text, void* use
     replace_all(msg, "vulkan", "d3d12");
     replace_all(msg, "Vulkan", "D3D12");
 #endif
+    return msg;
+}
+
+static void whisperLogCallback(ggml_log_level level, const char* text, void* user_data) 
+{
+    const std::string msg = ggmlLogText(text);
     if (level == GGML_LOG_LEVEL_WARN)
     {
         NVIGI_LOG("whisper", LogType::eWarn, nvigi::log::YELLOW, "%s", msg.c_str());
@@ -133,13 +145,63 @@ static void whisperLogCallback(ggml_log_level level, const char* text, void* use
     }
 }
 
+// Parakeet keeps its own log state, separate from whisper's. Without its own callback its
+// model-load messages and errors go to stderr and never reach the NVIGI log.
+static void parakeetLogCallback(ggml_log_level level, const char* text, void* user_data) 
+{
+    const std::string msg = ggmlLogText(text);
+    if (level == GGML_LOG_LEVEL_WARN)
+    {
+        NVIGI_LOG("parakeet", LogType::eWarn, nvigi::log::YELLOW, "%s", msg.c_str());
+    }
+    else if (level == GGML_LOG_LEVEL_ERROR)
+    {
+        NVIGI_LOG("parakeet", LogType::eError, nvigi::log::RED, "%s", msg.c_str());
+    }
+    else
+    {
+        NVIGI_LOG("parakeet", LogType::eInfo, nvigi::log::WHITE, "%s", msg.c_str());
+    }
+}
+
+//! Per-stream telemetry, reported once as ASRWhisperPerformanceData when the stream ends.
+struct StreamPerfInfo
+{
+    std::chrono::steady_clock::time_point start{};
+    uint64_t qpcStartTicks{};
+    float    contextStallMs{};
+    float    timeToFirstTextMs{};
+    float    inferenceTimeMs{};   // summed whisper_full wall time; excludes waiting for audio
+    uint64_t inputAudioSamples{}; // NEW audio only (sliding windows overlap)
+    uint32_t outputTextByteSize{};
+    uint32_t outputTokens{};
+    uint32_t windowCount{};
+    bool     sawFirstText{};
+
+    void reset()
+    {
+        *this = StreamPerfInfo{};
+        start = std::chrono::steady_clock::now();
+        qpcStartTicks = nvigi::PerfTelemetryHost::nowTicks();
+    }
+
+    float elapsedMs() const
+    {
+        return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+};
+
 struct InferenceContext
 {
     InferenceContext(const nvigi::NVIGIParameter* params) : cudaContext(params) {}
 
     poll::PollContext<nvigi::InferenceExecutionState> pollCtx;
 #ifndef NVIGI_ASR_GFN_NVCF
+    //! Exactly one of these is non-null, selected by the model card's "arch" field.
+    //! Parakeet is a separate library in whisper.cpp, not a whisper model arch, so it
+    //! has its own context type and its own entry points - see isParakeet().
     whisper_context* model{};
+    parakeet_context* parakeetModel{};
 #endif
     whisper_params params{};
     CircularBuffer audio;
@@ -149,11 +211,19 @@ struct InferenceContext
 
     json modelInfo; // model card for this instance
 
+    //! The model card declares which ASR architecture the payload is. Whisper stays the
+    //! default so every existing model card keeps working untouched.
+    bool isParakeet() const
+    {
+        return modelInfo.contains("arch") && modelInfo["arch"] == "parakeet";
+    }
+
     std::mutex mtx;
     std::future<Result> job;
     std::atomic<bool> running = true;
     std::atomic<bool> cancelled = false;  // Flag to request early cancellation
     int n_iter = 0;  // Iteration counter for sliding window mode (matches whisper.cpp stream.cpp)
+    StreamPerfInfo perf{};
 
 #if GGML_USE_CUBLAS
     // Used to set the relative priority of GPU inference and graphics
@@ -216,6 +286,8 @@ struct ASRContext
 
     IAutoSpeechRecognition api{};
     IPolledInferenceInterface polledApi{};
+    nvigi::IPerformanceTelemetry perfApi{};
+    nvigi::PerfTelemetryHost perfHost{};
     
     PluginID feature{};
 
@@ -225,6 +297,9 @@ struct ASRContext
 
 #ifdef GGML_USE_CUBLAS
     nvigi::IHWICuda* icig{};
+#elif defined(GGML_USE_VULKAN)
+    nvigi::IHWIVulkan* ihwiVulkan{};
+    VkDevice schedulingDevice = VK_NULL_HANDLE;
 #elif defined(GGML_USE_D3D12)
     nvigi::IHWID3D12* iscg{};
 #endif
@@ -239,6 +314,38 @@ nvigi::Result cancelAsyncEvaluation(nvigi::InferenceExecutionContext* execCtx);
 
 //! Define our plugin, make sure to update version numbers in versions.h
 NVIGI_PLUGIN_DEFINE("nvigi.plugin.asr", Version(VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH), Version(API_MAJOR, API_MINOR, API_PATCH), asr, ASRContext)
+
+//! Per-stream report, dispatched from both stream-end paths. The windowCount guard skips streams
+//! that ended without ever running inference, and zeroing it keeps one stream to one report.
+//! Both paths call it BEFORE the Done callback: once Done is delivered the host may free execCtx,
+//! or start the next stream, which resets instance->perf on the host's thread.
+void emitAsrStreamPerf(nvigi::InferenceExecutionContext* execCtx, nvigi::asr::InferenceContext* instance)
+{
+    auto& ctx = (*asr::getContext());
+    auto& perf = instance->perf;
+    if (perf.windowCount == 0) return;
+
+    nvigi::ASRWhisperPerformanceData apd{};
+    apd.contextStallMs = perf.contextStallMs;
+    apd.timeToFirstTextMs = perf.timeToFirstTextMs;
+    apd.inferenceTimeMs = perf.inferenceTimeMs;
+    apd.wallClockMs = perf.elapsedMs();
+    apd.inputAudioMs = (uint32_t)(perf.inputAudioSamples * 1000ull / WHISPER_SAMPLE_RATE);
+    apd.outputTextByteSize = perf.outputTextByteSize;
+    apd.outputTokens = perf.outputTokens;
+    apd.windowCount = perf.windowCount;
+    apd.qpcStartTicks = perf.qpcStartTicks;
+    perf.windowCount = 0;
+
+    nvigi::PerformanceEvent ev{};
+    nvigi::PerfTelemetryHost::fillTimestamps(ev);
+    ev.pluginId = ctx.feature;
+    ev.instanceHandle = execCtx->instance;
+    ev.eventKind = static_cast<uint32_t>(nvigi::PerformanceEventKind::eIntervalReport);
+    ev.eventName = "asr.evaluate";
+    ev.chain(apd);
+    ctx.perfHost.emit(ev);
+}
 
 nvigi::Result flushAndTerminate(nvigi::asr::InferenceContext* instance)
 {
@@ -289,11 +396,22 @@ nvigi::Result whisperDestroyInstance(const nvigi::InferenceInstance* instance)
             return result;
         }
 
+        // After flushAndTerminate joined the worker, so no asr.evaluate can trail this event.
+        auto& ctx = (*asr::getContext());
+        ctx.perfHost.emit(nvigi::PerformanceEventKind::eInstanceDestroyed, instance, ctx.feature, "asr.destroyInstance");
+
         {
 #if GGML_USE_CUBLAS
             nvigi::RuntimeContextScope scope(*sttInstance);
 #endif
-            whisper_free(sttInstance->model);
+            if (sttInstance->parakeetModel)
+            {
+                parakeet_free(sttInstance->parakeetModel);
+            }
+            else
+            {
+                whisper_free(sttInstance->model);
+            }
         }
 
         delete sttInstance;
@@ -439,6 +557,7 @@ nvigi::Result whisperCreateInstance(const nvigi::NVIGIParameter* _params, nvigi:
                 ggml_set_vk_params(vkParams->physicalDevice, vkParams->device, vkParams->queue, vkParams->queueCompute, vkParams->queueTransfer,
                     vkParams->allocateMemoryCallback, vkParams->freeMemoryCallback,
                     vkParams->allocateMemoryCallbackUserContext, vkParams->freeMemoryCallbackUserContext);
+                vulkan::configureScheduling<asr::getContext>(vkParams, plugin::getContext()->framework);
             }
 #elif defined(GGML_USE_D3D12)
             auto d3d12Params = findStruct<D3D12Parameters>(_params);
@@ -569,58 +688,127 @@ nvigi::Result whisperCreateInstance(const nvigi::NVIGIParameter* _params, nvigi:
                 NVIGI_LOG_INFO("No device specified, using default CUDA device 0");
             }
 #endif
-            try
+            //! Parakeet has its own loader. It takes only use_gpu/gpu_device - no flash-attn,
+            //! no language, no beam search - so the whisper cparams above simply do not apply.
+            if (instanceData->isParakeet())
             {
-                if (ioCallbacks)
+                struct parakeet_context_params pparams = parakeet_context_default_params();
+                pparams.use_gpu    = cparams.use_gpu;
+                pparams.gpu_device = cparams.gpu_device;
+            
+                try
                 {
-                    auto handle = ioCallbacks->open(ioCallbacks->userData, pathToModel.c_str(), "rb");
-                    if (!handle)
+                    if (ioCallbacks)
                     {
-                        throw std::exception(extra::format("Failed to open model file {}", pathToModel.c_str()).c_str());
+                        auto handle = ioCallbacks->open(ioCallbacks->userData, pathToModel.c_str(), "rb");
+                        if (!handle)
+                        {
+                            throw std::exception(extra::format("Failed to open model file {}", pathToModel.c_str()).c_str());
+                        }
+                        auto size = ioCallbacks->size(ioCallbacks->userData, handle);
+                        uint8_t* mappedData = nullptr;
+                        if (ioCallbacks->map)
+                        {
+                            mappedData = ioCallbacks->map(ioCallbacks->userData, handle, 0, size, MapAccess::eReadOnly);
+                            if (mappedData)
+                            {
+                                instanceData->parakeetModel = parakeet_init_from_buffer_with_params((void*)mappedData, size, pparams);
+                                ioCallbacks->unmap(ioCallbacks->userData, handle, mappedData);
+                            }
+                            else
+                            {
+                                throw std::exception(extra::format("Failed to map model file {} - error {}", pathToModel.c_str(), nvigi::resultToExplanation(ioCallbacks->getLastError(ioCallbacks->userData, handle))).c_str());
+                            }
+                        }
+            
+                        if (!mappedData)
+                        {
+                            std::vector<uint8_t> modelData(size);
+                            auto read = ioCallbacks->read(ioCallbacks->userData, handle, modelData.data(), size);
+                            if (read != size)
+                            {
+                                ioCallbacks->close(ioCallbacks->userData, handle);
+                                throw std::exception(extra::format("Failed to read model file {}", pathToModel.c_str()).c_str());
+                            }
+                            instanceData->parakeetModel = parakeet_init_from_buffer_with_params(modelData.data(), modelData.size(), pparams);
+                        }
+                        ioCallbacks->close(ioCallbacks->userData, handle);
                     }
-                    auto size = ioCallbacks->size(ioCallbacks->userData, handle);
-                    uint8_t* mappedData = nullptr;
-                    if (ioCallbacks->map)
+                    else
                     {
-                        mappedData = ioCallbacks->map(ioCallbacks->userData, handle, 0, size, MapAccess::eReadOnly);
-                        if (mappedData)
-                        {
-                            instanceData->model = whisper_init_from_buffer_with_params((void*)mappedData, size, cparams);
-                            ioCallbacks->unmap(ioCallbacks->userData, handle, mappedData);
-                        }
-                        else
-                        {
-                            throw std::exception(extra::format("Failed to map model file {} - error {}", pathToModel.c_str(), nvigi::resultToExplanation(ioCallbacks->getLastError(ioCallbacks->userData, handle))).c_str());
-                        }
+                        instanceData->parakeetModel = parakeet_init_from_file_with_params(pathToModel.c_str(), pparams);
                     }
-
-                    if (!mappedData)
-                    {
-                        std::vector<uint8_t> modelData(size);
-                        auto read = ioCallbacks->read(ioCallbacks->userData, handle, modelData.data(), size);
-                        if (read != size)
-                        {
-                            ioCallbacks->close(ioCallbacks->userData, handle);
-                            throw std::exception(extra::format("Failed to read model file {}", pathToModel.c_str()).c_str());
-                        }
-                        instanceData->model = whisper_init_from_buffer_with_params(modelData.data(), modelData.size(), cparams);
-                    }
-                    ioCallbacks->close(ioCallbacks->userData, handle);
                 }
-                else
+                catch (std::exception& e)
                 {
-                    instanceData->model = whisper_init_from_file_with_params(pathToModel.c_str(), cparams);
+                    NVIGI_LOG_ERROR("%s", e.what());
+                    delete instanceData;
+                    return kResultInvalidState;
+                }
+            
+                if (!instanceData->parakeetModel)
+                {
+                    NVIGI_LOG_ERROR("Failed to load Parakeet model '%s'. Only the Parakeet TDT/RNN-T family is "
+                                    "supported; CTC-only variants lack the prediction and joint tensors.", pathToModel.c_str());
+                    delete instanceData;
+                    return kResultInvalidState;
                 }
             }
-            catch (std::exception& e)
+            else
             {
-                NVIGI_LOG_ERROR("%s", e.what());
-                delete instanceData;
-                return kResultInvalidState;
+                try
+                {
+                    if (ioCallbacks)
+                    {
+                        auto handle = ioCallbacks->open(ioCallbacks->userData, pathToModel.c_str(), "rb");
+                        if (!handle)
+                        {
+                            throw std::exception(extra::format("Failed to open model file {}", pathToModel.c_str()).c_str());
+                        }
+                        auto size = ioCallbacks->size(ioCallbacks->userData, handle);
+                        uint8_t* mappedData = nullptr;
+                        if (ioCallbacks->map)
+                        {
+                            mappedData = ioCallbacks->map(ioCallbacks->userData, handle, 0, size, MapAccess::eReadOnly);
+                            if (mappedData)
+                            {
+                                instanceData->model = whisper_init_from_buffer_with_params((void*)mappedData, size, cparams);
+                                ioCallbacks->unmap(ioCallbacks->userData, handle, mappedData);
+                            }
+                            else
+                            {
+                                throw std::exception(extra::format("Failed to map model file {} - error {}", pathToModel.c_str(), nvigi::resultToExplanation(ioCallbacks->getLastError(ioCallbacks->userData, handle))).c_str());
+                            }
+                        }
+
+                        if (!mappedData)
+                        {
+                            std::vector<uint8_t> modelData(size);
+                            auto read = ioCallbacks->read(ioCallbacks->userData, handle, modelData.data(), size);
+                            if (read != size)
+                            {
+                                ioCallbacks->close(ioCallbacks->userData, handle);
+                                throw std::exception(extra::format("Failed to read model file {}", pathToModel.c_str()).c_str());
+                            }
+                            instanceData->model = whisper_init_from_buffer_with_params(modelData.data(), modelData.size(), cparams);
+                        }
+                        ioCallbacks->close(ioCallbacks->userData, handle);
+                    }
+                    else
+                    {
+                        instanceData->model = whisper_init_from_file_with_params(pathToModel.c_str(), cparams);
+                    }
+                }
+                catch (std::exception& e)
+                {
+                    NVIGI_LOG_ERROR("%s", e.what());
+                    delete instanceData;
+                    return kResultInvalidState;
+                }
             }
 
-            // Check before doing anything else
-            if (!instanceData->model)
+            // Check before doing anything else (the Parakeet branch already checked its own)
+            if (!instanceData->isParakeet() && !instanceData->model)
             {
                 NVIGI_LOG_ERROR("Call to 'whisper_init_from_file_with_params' failed");
                 delete instanceData;
@@ -629,9 +817,18 @@ nvigi::Result whisperCreateInstance(const nvigi::NVIGIParameter* _params, nvigi:
 #if GGML_USE_CUBLAS
             // We ask whisper for all the cuda_streams it is going to use and 
             // store them to enable us to change their priorities dynamically
-            size_t stream_count = whisper_get_cuda_stream_count(instanceData->model);
+            size_t stream_count = instanceData->isParakeet()
+                ? parakeet_get_cuda_stream_count(instanceData->parakeetModel)
+                : whisper_get_cuda_stream_count(instanceData->model);
             instanceData->cuda_streams.resize(stream_count);
-            whisper_get_cuda_streams(instanceData->model, (void**)instanceData->cuda_streams.data(), stream_count);
+            if (instanceData->isParakeet())
+            {
+                parakeet_get_cuda_streams(instanceData->parakeetModel, (void**)instanceData->cuda_streams.data(), stream_count);
+            }
+            else
+            {
+                whisper_get_cuda_streams(instanceData->model, (void**)instanceData->cuda_streams.data(), stream_count);
+            }
 
             // Apply the global priority to all streams
             if (instanceData->cudaContext.usingCiG && ctx.icig->getVersion() >= 2)
@@ -676,6 +873,8 @@ nvigi::Result whisperCreateInstance(const nvigi::NVIGIParameter* _params, nvigi:
     instance->cancelAsyncEvaluation = asr::cancelAsyncEvaluation;
     
     *_instance = instance;
+
+    ctx.perfHost.emit(nvigi::PerformanceEventKind::eInstanceCreated, instance, ctx.feature, "asr.createInstance");
 
     return kResultOk;
 }
@@ -915,6 +1114,9 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
             bool hasData = instance->audio.read(instance->pcmf32_new, params.step_ms, noMoreData);
             if (hasData)
             {
+                // Counted here: once per sample (windows overlap) and before the silence padding.
+                instance->perf.inputAudioSamples += instance->pcmf32_new.size();
+
                 // Calculate how much old audio to keep (mimicking whisper.cpp stream.cpp logic)
                 // This prevents audio from growing unbounded and improves accuracy
                 const int n_samples_new = (int)instance->pcmf32_new.size();
@@ -994,6 +1196,8 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                 {
                     // No data to process, stream already finalized in previous iteration
                     
+                    emitAsrStreamPerf(execCtx, instance);
+
                     // Trigger final Done callback with empty text to signal completion
                     triggerCallback(execCtx, "", nvigi::kInferenceExecutionStateDone);
                     
@@ -1009,6 +1213,7 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
         {
             // Read everything in non-async mode
             instance->audio.read(instance->pcmf32, kAvailableAudioBufferSize, noMoreData);
+            instance->perf.inputAudioSamples += instance->pcmf32.size();
             finalSegment = true;
         }
 
@@ -1062,7 +1267,14 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
 #endif
 
 #ifndef NVIGI_PRODUCTION
-            whisper_reset_timings(instance->model);
+            if (instance->isParakeet())
+            {
+                parakeet_reset_timings(instance->parakeetModel);
+            }
+            else
+            {
+                whisper_reset_timings(instance->model);
+            }
 #endif
             //! IMPORTANT: Avoid warnings from whisper.cpp when input sample is shorter than 1sec by padding with silence
             size_t safeSize = size_t(WHISPER_SAMPLE_RATE * 1.1f);
@@ -1071,9 +1283,32 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                 instance->pcmf32.resize(safeSize, 0.0f);
             }
 
-            if (whisper_full(instance->model, wparams, instance->pcmf32.data(), (int)instance->pcmf32.size()) != 0)
+            auto& perf = instance->perf;
+            if (perf.windowCount == 0) perf.contextStallMs = perf.elapsedMs(); // startup overhead
+            const auto windowStart = std::chrono::steady_clock::now();
+
+            //! Parakeet ignores the whisper decoding controls entirely: it is a TDT/RNN-T
+            //! greedy decoder, so there is no beam search, temperature fallback, translation
+            //! or language selection to forward. Only the thread/offset controls carry over.
+            int inferResult = 0;
+            if (instance->isParakeet())
             {
-                NVIGI_LOG_ERROR("Call to 'whisper_full' failed");
+                parakeet_full_params pparams = parakeet_full_default_params(PARAKEET_SAMPLING_GREEDY);
+                pparams.n_threads   = params.n_threads;
+                pparams.offset_ms   = params.offset_t_ms;
+                pparams.duration_ms = params.duration_ms;
+                pparams.no_context  = true;
+
+                inferResult = parakeet_full(instance->parakeetModel, pparams, instance->pcmf32.data(), (int)instance->pcmf32.size());
+            }
+            else
+            {
+                inferResult = whisper_full(instance->model, wparams, instance->pcmf32.data(), (int)instance->pcmf32.size());
+            }
+
+            if (inferResult != 0)
+            {
+                NVIGI_LOG_ERROR("Call to '%s' failed", instance->isParakeet() ? "parakeet_full" : "whisper_full");
                 triggerCallback(execCtx, "", nvigi::kInferenceExecutionStateInvalid);
                 instance->audio.clear();
                 instance->pcmf32.clear();
@@ -1082,7 +1317,12 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                 return kResultInvalidState;
             }
 
-            const int n_segments = whisper_full_n_segments(instance->model);
+            perf.inferenceTimeMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - windowStart).count();
+            perf.windowCount++;
+
+            const int n_segments = instance->isParakeet()
+                ? parakeet_full_n_segments(instance->parakeetModel)
+                : whisper_full_n_segments(instance->model);
             
             // Increment iteration counter (matches whisper.cpp line 406)
             instance->n_iter++;
@@ -1105,7 +1345,9 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                     return kResultOk;
                 }
                 
-                const char* text = whisper_full_get_segment_text(instance->model, i);
+                const char* text = instance->isParakeet()
+                    ? parakeet_full_get_segment_text(instance->parakeetModel, i)
+                    : whisper_full_get_segment_text(instance->model, i);
                 
                 // State logic for sliding window mode (like whisper.cpp !use_vad, line 349-370, 408):
                 // 
@@ -1136,6 +1378,24 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                     state = nvigi::kInferenceExecutionStateDataPartial;
                 }
                 
+                // DataPending only: DataPartial segments get re-transcribed by later windows.
+                if (state == nvigi::kInferenceExecutionStateDataPending && text)
+                {
+                    perf.outputTextByteSize += (uint32_t)std::strlen(text);
+                    const int n_tokens = instance->isParakeet()
+                        ? parakeet_full_n_tokens(instance->parakeetModel, i)
+                        : whisper_full_n_tokens(instance->model, i);
+                    perf.outputTokens += (uint32_t)std::max(0, n_tokens);
+                }
+
+                // First segment delivered. No content filtering: the model emits markers like
+                // [BLANK_AUDIO] for silence, and deciding what counts as text is the app's job.
+                if (!perf.sawFirstText && text && *text)
+                {
+                    perf.timeToFirstTextMs = perf.elapsedMs();
+                    perf.sawFirstText = true;
+                }
+
                 triggerCallback(execCtx, text, state);
             }
             
@@ -1173,19 +1433,36 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
             instance->pcmf32_new.clear();
             instance->n_iter = 0;  // Reset iteration counter for next stream
             
+            emitAsrStreamPerf(execCtx, instance);
+
             triggerCallback(execCtx, "", nvigi::kInferenceExecutionStateDone);
 
 #ifndef NVIGI_PRODUCTION
             // Log timing information in non-production builds only
-            auto timings = whisper_get_timings(instance->model);
+            //! parakeet_timings has no prompt/batchd counters - it is not an autoregressive
+            //! text decoder - so only the three shared counters are logged for it.
+            if (instance->isParakeet())
+            {
+                auto timings = parakeet_get_timings(instance->parakeetModel);
 
-            NVIGI_LOG_INFO("timings:sample %.2fms", timings->sample_ms);
-            NVIGI_LOG_INFO("timings:encode %.2fms", timings->encode_ms);
-            NVIGI_LOG_INFO("timings:decode %.2fms", timings->decode_ms);
-            NVIGI_LOG_INFO("timings:prompt %.2fms", timings->prompt_ms);
-            NVIGI_LOG_INFO("timings:batchd  %.2fms", timings->batchd_ms);
+                NVIGI_LOG_INFO("timings:sample %.2fms", timings->sample_ms);
+                NVIGI_LOG_INFO("timings:encode %.2fms", timings->encode_ms);
+                NVIGI_LOG_INFO("timings:decode %.2fms", timings->decode_ms);
 
-            delete timings;
+                delete timings;
+            }
+            else
+            {
+                auto timings = whisper_get_timings(instance->model);
+
+                NVIGI_LOG_INFO("timings:sample %.2fms", timings->sample_ms);
+                NVIGI_LOG_INFO("timings:encode %.2fms", timings->encode_ms);
+                NVIGI_LOG_INFO("timings:decode %.2fms", timings->decode_ms);
+                NVIGI_LOG_INFO("timings:prompt %.2fms", timings->prompt_ms);
+                NVIGI_LOG_INFO("timings:batchd  %.2fms", timings->batchd_ms);
+
+                delete timings;
+            }
 #endif
             
             // Stop the async loop after processing the complete stream
@@ -1201,6 +1478,9 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
         // Non-blocking, schedule work
         if (!instance->job.valid())
         {
+            // Reset only once no worker is left to write the counters, and still on the caller's
+            // thread, so contextStallMs covers async dispatch and worker spin-up.
+            if (streamType == StreamSignal::eStreamSignalStart) instance->perf.reset();
             instance->running.store(true);
             instance->cancelled.store(false);  // Reset cancellation flag for new evaluation
             instance->job = std::async(std::launch::async, [instance, triggerCallback, runInference]()->Result
@@ -1230,6 +1510,7 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
                     return result;
                 }
                 // No errors, start new job
+                if (streamType == StreamSignal::eStreamSignalStart) instance->perf.reset();   // old worker joined above
                 instance->running.store(true);
                 instance->cancelled.store(false);  // Reset cancellation flag for new evaluation
                 instance->job = std::async(std::launch::async, [instance, triggerCallback, runInference]()->Result
@@ -1276,6 +1557,8 @@ nvigi::Result whisperEvaluate(nvigi::InferenceExecutionContext* execCtx, bool as
             instance->running.store(false);
             instance->job.get();
         }
+        // After the join, so no async worker is left writing the counters.
+        instance->perf.reset();
         result = runInference();
     }
 
@@ -1363,6 +1646,14 @@ nvigi::Result cancelAsyncEvaluation(nvigi::InferenceExecutionContext* execCtx)
 {
     NVIGI_CATCH_EXCEPTION(asrCancelAsyncEvaluation(execCtx));
 }
+nvigi::Result registerPerfCallback(nvigi::PFun_nvigiPerformanceCallback* cb, void* userData, nvigi::PerformanceCallbackHandle* outHandle)
+{
+    NVIGI_CATCH_EXCEPTION((*asr::getContext()).perfHost.registerCallback(cb, userData, outHandle));
+}
+nvigi::Result unregisterPerfCallback(nvigi::PerformanceCallbackHandle handle)
+{
+    NVIGI_CATCH_EXCEPTION((*asr::getContext()).perfHost.unregisterCallback(handle));
+}
 } // asr
 
 //! Main entry point - get information about our plugin
@@ -1381,7 +1672,8 @@ Result nvigiPluginGetInfo(nvigi::framework::IFramework* framework, nvigi::plugin
     info.description = "ggml backend implementation for the 'asr' inference";
     info.author = "NVIDIA";
     info.build = GIT_BRANCH_AND_LAST_COMMIT;
-    info.interfaces = { plugin::getInterfaceInfo<IAutoSpeechRecognition>()};
+    info.interfaces = { plugin::getInterfaceInfo<IAutoSpeechRecognition>(),
+                        plugin::getInterfaceInfo<nvigi::IPerformanceTelemetry>() };
 
     // Always the same OS requirements
     info.minOS = { NVIGI_DEF_MIN_OS_MAJOR, NVIGI_DEF_MIN_OS_MINOR, NVIGI_DEF_MIN_OS_BUILD };
@@ -1412,6 +1704,7 @@ Result nvigiPluginGetInfo(nvigi::framework::IFramework* framework, nvigi::plugin
 
 #ifdef GGML_USE_CUBLAS
     info.minDriver = { NVIGI_CUDA_MIN_DRIVER_MAJOR, NVIGI_CUDA_MIN_DRIVER_MINOR, NVIGI_CUDA_MIN_DRIVER_BUILD };
+    plugin::applyArm64CudaDriverMinimum(info.minDriver, caps->flags);
     info.minGPUArch = { NVIGI_CUDA_MIN_GPU_ARCH };
     info.requiredVendor = VendorId::eNVDA;
 
@@ -1494,6 +1787,14 @@ Result nvigiPluginRegister(framework::IFramework* framework)
     ctx.polledApi.releaseResults = asr::releaseResults;
     framework->addInterface(ctx.feature, &ctx.polledApi, 0);
 
+    // Add performance telemetry interface
+    ctx.perfApi.registerCallback = asr::registerPerfCallback;
+    ctx.perfApi.unregisterCallback = asr::unregisterPerfCallback;
+    framework->addInterface(ctx.feature, &ctx.perfApi, 0);
+
+    // Both setters also call ggml_log_set(), and the last one wins for ggml's own backend
+    // logs. Set Parakeet's first so those keep going through the whisper callback as before.
+    parakeet_log_set(nvigi::asr::parakeetLogCallback, nullptr);
     whisper_log_set(nvigi::asr::whisperLogCallback, nullptr);
 
     return kResultOk;
@@ -1524,8 +1825,17 @@ Result nvigiPluginDeregister()
         framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
         ctx.isystem = nullptr;
     }
+#elif defined(GGML_USE_VULKAN)
+    ggml_set_vk_dispatch_callback(nullptr);
+    ctx.schedulingDevice = VK_NULL_HANDLE;
+    if (ctx.ihwiVulkan && plugin::getContext() && plugin::getContext()->framework)
+    {
+        framework::releaseInterface(plugin::getContext()->framework, plugin::hwi::vulkan::kId, ctx.ihwiVulkan);
+        ctx.ihwiVulkan = nullptr;
+    }
 #endif
 
+    parakeet_log_set(nullptr, nullptr);
     whisper_log_set(nullptr, nullptr);
 
 #if defined(GGML_USE_VULKAN) || defined(GGML_USE_D3D12)

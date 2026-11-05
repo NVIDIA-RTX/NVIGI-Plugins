@@ -146,4 +146,44 @@ struct alignas(8) TTSChatterboxCapabilitiesAndRequirements
 NVIGI_VALIDATE_STRUCT(TTSChatterboxCapabilitiesAndRequirements)
 
 using ITextToSpeech = InferenceInterface;
+
+//! Chatterbox TTS performance metrics.
+//!
+//! Chained to nvigi::PerformanceEvent via BaseStructure.next, delivered with
+//! PerformanceEventKind::eIntervalReport and eventName "tts.evaluate" ONCE PER SYNTHESIS (one prompt).
+//! In async mode a session spans many prompts; each one reports separately, so the waiting between
+//! prompts is never counted as compute.
+//! Receivers locate it with findStruct<TTSChatterboxPerformanceData>(event). See <nvigi_perf.h>.
+//!
+//! {B5970E7E-FA39-4945-843C-3A0E7395D4B8}
+struct alignas(8) TTSChatterboxPerformanceData {
+    TTSChatterboxPerformanceData() {};
+    NVIGI_UID(UID({ 0xb5970e7e, 0xfa39, 0x4945,{ 0x84, 0x3c, 0x3a, 0x0e, 0x73, 0x95, 0xd4, 0xb8 } }), kStructVersion1)
+
+    float contextStallMs{};       // entry -> first model run. Setup: speaker-embedding load, text chunking.
+    float timeToFirstAudioMs{};   // entry -> first audio chunk ready (TTFA). Perceived latency; stamped
+                                  // before the callback, so the app's own consumption cost is excluded.
+    float inferenceTimeMs{};      // whole synthesis. All compute: the input text is complete at call time,
+                                  // and time spent inside your audio callback is excluded.
+
+    uint32_t promptByteSize{};    // input text, UTF-8 bytes.
+    uint32_t outputAudioMs{};     // generated audio duration, summed over delivered chunks.
+    uint32_t chunkCount{};        // audio chunks delivered. Streaming granularity, set by maxWordsPerChunk.
+    uint64_t qpcStartTicks{};     // synthesis-start tick, same clock as PerformanceEvent::qpcTicks.
+
+    // Derived metrics are intentionally omitted (compute at the consumer):
+    //   RTF            = inferenceTimeMs / outputAudioMs
+    //                    < 1.0 means synthesis outruns playback. THE headroom number. Defined compute
+    //                    over audio, the same direction as ASR's, so the two are directly comparable.
+    //   per-chunk cost = inferenceTimeMs / chunkCount
+    //   streaming gain = inferenceTimeMs - timeToFirstAudioMs
+    //                    audio the user can already hear while the rest still generates.
+    //                    chunkCount == 1 => gain is 0: nothing is heard until synthesis completes.
+    //                    Lower maxWordsPerChunk to cut TTFA, at the cost of chunk-boundary artifacts.
+
+    //! v2+ members go here, remember to update the kStructVersionN in the above NVIGI_UID macro!
+};
+
+NVIGI_VALIDATE_STRUCT(TTSChatterboxPerformanceData)
+
 }

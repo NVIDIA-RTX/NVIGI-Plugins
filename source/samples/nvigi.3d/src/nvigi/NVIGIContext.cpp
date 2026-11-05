@@ -24,6 +24,7 @@
 #include <nvigi_hwi_cuda.h>        // For CUDA plugin ID
 #include <nvigi_security.h>        // For verifyEmbeddedSignature
 #include <nvigi_stl_helpers.h>     // For CpuData, InferenceDataAudio
+#include <cstdarg>                 // For the PerfRow(...) varargs helper
 #include <source/utils/nvigi.dsound/player.h>  // For audio playback
 #include "cxx_wrappers/asr/audio.hpp"
 
@@ -113,38 +114,6 @@ static std::wstring GetNVIGICoreDllPath() {
     auto basePath = std::filesystem::path(path).parent_path();
     return basePath;
 }
-
-static bool IsRunningOnARM64()
-{
-#ifdef _M_ARM64
-    donut::log::info("Compiled for Native ARM64 - some features disabled\n");
-    return true;
-#else
-    // Detect if the process is running under WoW64 (32-bit process on 64-bit Windows) and disable CIG if so.
-    HMODULE hKernel32 = GetModuleHandle(TEXT("kernel32.dll"));
-    if (hKernel32)
-    {
-        typedef BOOL(*IsWow64Process2Type)(HANDLE, USHORT*, USHORT*);
-        IsWow64Process2Type IsWow64Process2Ptr = (IsWow64Process2Type)GetProcAddress(hKernel32, "IsWow64Process2");
-        if (IsWow64Process2Ptr)
-        {
-            HANDLE process = GetCurrentProcess();
-            USHORT processMachine = 0;
-            USHORT nativeMachine = 0;
-            if (IsWow64Process2Ptr(process, &processMachine, &nativeMachine))
-            {
-                if (nativeMachine == IMAGE_FILE_MACHINE_ARM64)
-                {
-                    donut::log::info("Running emulated on ARM64 - some features disabled\n");
-                    return true;
-                }
-            }
-        }
-    }
-#endif
-	return false;
-}
-
 
 // Helper function to query plugin capabilities
 inline std::expected<nvigi::ASRWhisperCapabilitiesAndRequirements*, nvigi::asr::Error> query_capabilities(
@@ -842,13 +811,6 @@ bool NVIGIContext::Initialize_preDeviceManager(nvrhi::GraphicsAPI api, int argc,
 		}
     }
 
-    m_runningOnARM64 = IsRunningOnARM64();
-    if (m_runningOnARM64)
-    {
-        donut::log::info("Running on ARM64 - CiG disabled\n");
-        m_useCiG = false;
-    }
-
     // Get executable path for SDK location
     wchar_t path[PATH_MAX] = { 0 };
     GetModuleFileNameW(nullptr, path, dim(path));
@@ -932,6 +894,8 @@ bool NVIGIContext::Initialize_preDeviceManager(nvrhi::GraphicsAPI api, int argc,
         if (systemInfo.getNumAdapters() > 0)
             m_adapter = 0;
     }
+
+    m_runningOnARM64 = systemInfo.getFlags() & (nvigi::SystemFlags::eARM64Emu | nvigi::SystemFlags::eARM64Native);
 
     m_gpt.m_vramBudget = 8500;
 
@@ -1136,7 +1100,6 @@ bool NVIGIContext::Initialize_preDeviceManager(nvrhi::GraphicsAPI api, int argc,
 
 bool NVIGIContext::Initialize_preDeviceCreate(donut::app::DeviceManager* deviceManager, donut::app::DeviceCreationParameters& params)
 {
-    nvrhi::RefCountPtr<IDXGIAdapter> dxgiAdapter;
     uint32_t index = 0;
 
     if (m_api == nvrhi::GraphicsAPI::D3D11 || m_api == nvrhi::GraphicsAPI::D3D12)
@@ -1168,7 +1131,6 @@ bool NVIGIContext::Initialize_preDeviceCreate(donut::app::DeviceManager* deviceM
         {
             if (adapterDesc.vendorID == 4318)
             {
-                dxgiAdapter = adapterDesc.dxgiAdapter;
                 params.adapterIndex = index;
                 break;
             }
@@ -1177,34 +1139,26 @@ bool NVIGIContext::Initialize_preDeviceCreate(donut::app::DeviceManager* deviceM
     }
     else if (m_api == nvrhi::GraphicsAPI::VULKAN)
     {
-        IDXGIFactory4* factory;
-        if (SUCCEEDED(CreateDXGIFactory(__uuidof(IDXGIFactory), (void**)&factory)))
+        nvrhi::RefCountPtr<IDXGIFactory4> factory;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))
         {
-            IDXGIAdapter3* adapter;
-            while (factory->EnumAdapters(index, reinterpret_cast<IDXGIAdapter**>(&adapter)) != DXGI_ERROR_NOT_FOUND)
+            nvrhi::RefCountPtr<IDXGIAdapter> adapter;
+            while (factory->EnumAdapters(index, adapter.GetAddressOf()) != DXGI_ERROR_NOT_FOUND)
             {
                 DXGI_ADAPTER_DESC desc;
                 if (SUCCEEDED(adapter->GetDesc(&desc)))
                 {
                     if (desc.VendorId == 4318 /* NVDA */ || desc.VendorId == 4098 /* AMD */)
                     {
-                        dxgiAdapter = adapter;
                         params.adapterIndex = index;
                         break;
                     }
-                    else
-                    {
-                        adapter->Release();
-                    }
                 }
+                adapter = nullptr;
                 index++;
             }
         }
     }
-
-    if (dxgiAdapter)
-        if (S_OK != dxgiAdapter->QueryInterface(__uuidof(IDXGIAdapter3), (void**)m_targetAdapter.GetAddressOf()))
-            return false;
 
     return true;
 }
@@ -1280,9 +1234,11 @@ bool NVIGIContext::Initialize_postDevice()
         m_vk_config.transfer_queue = m_Device->getNativeQueue(nvrhi::ObjectTypes::VK_Queue, nvrhi::CommandQueue::Copy);
     }
 
-    size_t currentVRAM;
-    GetVRAMStats(currentVRAM, m_maxVRAM);
-    m_maxVRAM /= (1024 * 1024);
+    size_t currentVRAM = 0;
+    size_t budget = 0;
+    m_hasVRAMBudget = GetVRAMStats(currentVRAM, budget) && budget / (1024 * 1024) > 0;
+    if (m_hasVRAMBudget)
+        m_maxVRAM = budget / (1024 * 1024);
 
     if (m_hwiCommon)
         m_hwiCommon->SetGpuInferenceSchedulingMode(m_schedulingMode);
@@ -1409,6 +1365,7 @@ bool NVIGIContext::Initialize_postDevice()
 
                 if (result) {
                     m_asrInstance = std::move(*result);
+                    AttachASRTelemetry(nvigi::asr::backend_to_plugin_id(asrInfo->m_backend));
                     m_asr.m_ready.store(true);
                 } else {
                     donut::log::error("Unable to create ASR instance/model: %s", result.error().what().c_str());
@@ -1464,6 +1421,7 @@ bool NVIGIContext::Initialize_postDevice()
 
                 if (result) {
                     m_ttsInstance = std::move(*result);
+                    AttachTTSTelemetry(nvigi::tts::backend_to_plugin_id(ttsInfo->m_backend));
                     m_tts.m_ready.store(true);
                 } else {
                     donut::log::error("Unable to create TTS instance/model: %s", result.error().what().c_str());
@@ -1490,6 +1448,8 @@ bool NVIGIContext::Initialize_postDevice()
 void NVIGIContext::SetDevice_nvrhi(nvrhi::IDevice* device)
 {
     m_Device = device;
+    if (!m_videoMemory.Initialize(device))
+        donut::log::warning("Video memory telemetry is unavailable for the rendering device");
     if (m_Device)
     {
         m_D3D12Queue = m_Device->getNativeQueue(nvrhi::ObjectTypes::D3D12_CommandQueue, nvrhi::CommandQueue::Graphics);
@@ -1514,6 +1474,7 @@ void NVIGIContext::Shutdown()
     // Stop the TTS worker before destroying the instance it uses.
     StopTTSWorker();
 	m_ttsInstance.reset();
+	DetachTTSTelemetry();
 	m_gptChat.reset();
 	// Destroy the instance (joins the plugin's async worker) before detaching telemetry,
 	// so no perf event can be mid-emit when we unregister. We hold the perf interface ref
@@ -1521,6 +1482,7 @@ void NVIGIContext::Shutdown()
 	m_gptInstance.reset();
 	DetachGPTTelemetry();
 	m_asrInstance.reset();
+	DetachASRTelemetry();
 
     m_core.reset();
 }
@@ -1693,6 +1655,7 @@ void NVIGIContext::ReloadASRModel(PluginModelInfoPtr newAsrInfo)
     m_asr.m_info = newAsrInfo;
 
     m_asrInstance.reset();
+    DetachASRTelemetry();
 
     m_asrStream.reset();
 
@@ -1744,6 +1707,7 @@ void NVIGIContext::ReloadASRModel(PluginModelInfoPtr newAsrInfo)
 
             if (result) {
                 m_asrInstance = std::move(*result);
+                AttachASRTelemetry(nvigi::asr::backend_to_plugin_id(newAsrInfo->m_backend));
                 m_asr.m_ready.store(true);
             } else {
                 donut::log::error("Unable to create ASR instance/model: %s", result.error().what().c_str());
@@ -1770,6 +1734,7 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
     // Tear down the worker before destroying the instance it calls into.
     StopTTSWorker();
     m_ttsInstance.reset();
+    DetachTTSTelemetry();
 
     if (!newTtsInfo)
     {
@@ -1816,6 +1781,7 @@ void NVIGIContext::ReloadTTSModel(PluginModelInfoPtr newTtsInfo)
 
             if (result) {
                 m_ttsInstance = std::move(*result);
+                AttachTTSTelemetry(nvigi::tts::backend_to_plugin_id(newTtsInfo->m_backend));
                 m_tts.m_ready.store(true);
             } else {
                 donut::log::error("Unable to create TTS instance/model: %s", result.error().what().c_str());
@@ -1866,9 +1832,63 @@ void NVIGIContext::LaunchASR()
     m_asrPartialText = "";
 }
 
+// Starts the end-to-end clock. Called when the user hands the turn over - the ASR Stop click for a
+// spoken turn, Enter for a typed one - so it measures system latency rather than how long they talked.
+// Clears the previous turn's result so the HUD can never show a stale mix of two turns.
+void NVIGIContext::BeginPipelineTiming()
+{
+    std::lock_guard<std::mutex> lk(m_pipeMtx);
+    m_pipeStart = std::chrono::steady_clock::now();
+    m_pipeLastMark = m_pipeStart;
+    m_pipeRunning = true;
+    m_pipeTtsStarted = false;
+    for (auto& leg : m_pipeLegMs) leg = 0.0f;
+    m_pipeTotalMs = 0.0f;
+    m_pipeHasSample = false;
+}
+
+// Called on the TTS worker when the first sentence of the turn starts synthesising. TTS is the one
+// stage that does not begin where the previous one ended, so it needs its own start mark.
+void NVIGIContext::NotePipelineTTSStart()
+{
+    std::lock_guard<std::mutex> lk(m_pipeMtx);
+    if (!m_pipeRunning || m_pipeTtsStarted) return;
+    m_pipeTtsStart = std::chrono::steady_clock::now();
+    m_pipeTtsStarted = true;
+}
+
+// Called as each stage finishes, recording that stage's own span. ASR and GPT run back to back, so
+// each measures from the previous stage's finish. TTS measures from its own first sentence, which
+// starts while GPT is still generating - hence the overlap the tooltips call out.
+void NVIGIContext::NotePipelineStageDone(PipeStage stage)
+{
+    std::lock_guard<std::mutex> lk(m_pipeMtx);
+    if (!m_pipeRunning) return;
+    const auto now = std::chrono::steady_clock::now();
+
+    if (stage == PipeStage::TTS)
+    {
+        // No sentence ever synthesised (TTS disabled, or nothing speakable) - leave the leg at 0.
+        if (m_pipeTtsStarted)
+            m_pipeLegMs[size_t(stage)] =
+                std::chrono::duration<float, std::milli>(now - m_pipeTtsStart).count();
+    }
+    else
+    {
+        m_pipeLegMs[size_t(stage)] =
+            std::chrono::duration<float, std::milli>(now - m_pipeLastMark).count();
+        m_pipeLastMark = now;
+    }
+
+    m_pipeTotalMs = std::chrono::duration<float, std::milli>(now - m_pipeStart).count();
+    m_pipeHasSample = true;
+}
+
 void NVIGIContext::StopASR()
 {
     m_recording = false;
+
+    BeginPipelineTiming();
 
     std::vector<uint8_t> audioData;
     if (m_recordingData)
@@ -1984,6 +2004,7 @@ void NVIGIContext::PollASR()
         if (!m_recording && m_asrAsyncOp->is_complete())
         {
             nvtx3::scoped_range r{ "PollASR received done" };
+
             // At end of stream
             // If GPT is not available, we give output of ASR directly to TTS.
             if (!m_gpt.m_ready && m_tts.m_ready)
@@ -1995,6 +2016,7 @@ void NVIGIContext::PollASR()
             m_asrAsyncOp->reset();
             m_asrAsyncOp.reset();
             m_asr.m_running.store(false);
+            NotePipelineStageDone(PipeStage::ASR);
         }
     }
 }
@@ -2148,6 +2170,7 @@ void NVIGIContext::PollGPT()
                 m_gptAsyncOp->reset(); // Optional here since we're breaking, but good practice if reusing variable
                 m_gptAsyncOp.reset();
                 m_gpt.m_running.store(false);
+                NotePipelineStageDone(PipeStage::GPT);
                 if (m_nvtxGptFirstTokenRangeActive) {
                     nvtxRangeEnd(m_nvtxGptFirstTokenRangeId);
                     m_nvtxGptFirstTokenRangeActive = false;
@@ -2368,6 +2391,8 @@ void NVIGIContext::TTSWorkerLoop()
 
         if (ttsHasSpeakableContent(text) && m_ttsInstance && m_tts.m_ready.load())
         {
+            NotePipelineTTSStart();
+
             nvigi::tts::RuntimeConfig config;
             config.model_type = m_ttsInferenceCtx.m_currentModelType;
             const bool isMultilingual =
@@ -2423,7 +2448,10 @@ void NVIGIContext::TTSWorkerLoop()
         }
 
         if (final)
+        {
+            NotePipelineStageDone(PipeStage::TTS);
             m_tts.m_running.store(false);
+        }
     }
 }
 
@@ -2467,7 +2495,7 @@ bool NVIGIContext::ModelsComboBox(const std::string& label, bool automatic, Stag
         {
             if (newVram < 0)
                 newVram = 0;
-            if (m_maxVRAM && newVram > (int)m_maxVRAM)
+            if (m_hasVRAMBudget && newVram > (int)m_maxVRAM)
                 newVram = (int)m_maxVRAM;
             stage.m_vramBudget = newVram;
         }
@@ -2943,6 +2971,7 @@ void NVIGIContext::BuildChatUI()
                 // Input text box and button to send messages
                 if (ImGui::InputText("##Input", inputBuffer, sizeof(inputBuffer), ImGuiInputTextFlags_EnterReturnsTrue))
                 {
+                    BeginPipelineTiming();
                     if (m_gpt.m_ready)
                     {
                         m_gptInput = inputBuffer;
@@ -3013,8 +3042,9 @@ void NVIGIContext::BuildChatUI()
         }
         if (ImGui::BeginChild("Performance"))
         {
-            if (m_tts.m_ready)
-                ImGui::Text("TTS First Audio: %.2f ms", m_ttsFirstAudioTimer.GetElapsedMiliseconds());
+            // End-to-end latency now lives in the perf HUD's Pipeline section. m_ttsFirstAudioTimer
+            // is left driving its NVTX range for Nsight, but it is no longer displayed: it starts in
+            // LaunchTTS, so it never spanned ASR or GPT and only duplicated the TTS First audio row.
         }
         ImGui::EndChild();
         ImGui::EndChild();
@@ -3028,19 +3058,67 @@ void NVIGIContext::BuildChatUI()
     }
 }
 
-// GPT performance HUD: its own floating window in the top-right corner of
-// the viewport. Kept separate from the main panel so the chat-history
-// growth in BuildChatUI can't push it off-screen. Consumes the same
-// IPerformanceTelemetry data path an external profiler would - proves the
-// interface works end-to-end.
-void NVIGIContext::BuildGPTPerfUI()
+// One HUD row: left-aligned label, then the formatted value, with a hover tooltip explaining what the
+// number actually means. ImGui 1.77 predates SetItemTooltip(), so the hover is spelled out.
+static void PerfRow(const char* label, const char* tooltip, const char* fmt, ...)
 {
-    nvigi::GPTPerformanceData snapshot{};
-    bool hasSample = false;
+    char value[128];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(value, sizeof(value), fmt, args);
+    va_end(args);
+
+    ImGui::Text("%-13s%s", label, value);
+
+    if (tooltip && ImGui::IsItemHovered())
+    {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+        ImGui::TextUnformatted(tooltip);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+// Unified performance HUD: one floating window in the top-right corner, one collapsible section per
+// stage. Kept separate from the main panel so chat-history growth in BuildChatUI can't push it
+// off-screen. The per-plugin sections consume the same IPerformanceTelemetry data path an external
+// profiler would, which proves the interface works end-to-end.
+void NVIGIContext::BuildPerfUI()
+{
+    // Snapshot the plugin payloads under their locks; they are written from inference worker threads.
+    nvigi::GPTPerformanceData gpt{};
+    bool hasGpt = false;
     {
         std::lock_guard<std::mutex> lk(m_gptPerfMtx);
-        snapshot = m_gptPerfLast;
-        hasSample = m_gptPerfHasSample;
+        gpt = m_gptPerfLast;
+        hasGpt = m_gptPerfHasSample;
+    }
+
+    nvigi::ASRWhisperPerformanceData asr{};
+    bool hasAsr = false;
+    {
+        std::lock_guard<std::mutex> lk(m_asrPerfMtx);
+        asr = m_asrPerfLast;
+        hasAsr = m_asrPerfHasSample;
+    }
+
+    nvigi::TTSChatterboxPerformanceData tts{};
+    bool hasTts = false;
+    {
+        std::lock_guard<std::mutex> lk(m_ttsPerfMtx);
+        tts = m_ttsPerfLast;
+        hasTts = m_ttsPerfHasSample;
+    }
+
+    float pipeLegMs[size_t(PipeStage::Count)]{};
+    float pipeTotalMs = 0.0f;
+    bool hasPipe = false;
+    {
+        std::lock_guard<std::mutex> lk(m_pipeMtx);
+        for (size_t i = 0; i < size_t(PipeStage::Count); i++) pipeLegMs[i] = m_pipeLegMs[i];
+        pipeTotalMs = m_pipeTotalMs;
+        hasPipe = m_pipeHasSample;
     }
 
     const ImGuiIO& io = ImGui::GetIO();
@@ -3052,32 +3130,212 @@ void NVIGIContext::BuildGPTPerfUI()
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
 
-    if (ImGui::Begin("GPT Perf", nullptr, hudFlags))
+    if (ImGui::Begin("NVIGI Perf", nullptr, hudFlags))
     {
-        if (hasSample)
-        {
-            // Derived metrics are not stored on GPTPerformanceData; compute them here
-            // at the point of display.
-            const float tps = (snapshot.decodeTimeMs > 0.0f && snapshot.outputTokens > 0)
-                ? snapshot.outputTokens * 1000.0f / snapshot.decodeTimeMs : 0.0f;
-            const float reusePct = (snapshot.inputTokens > 0)
-                ? 100.0f * snapshot.cachedTokens / snapshot.inputTokens : 0.0f;
+        ImGui::TextDisabled("hover any row for details");
+        ImGui::Separator();
 
-            ImGui::Text("GPT perf (last call)");
-            ImGui::Separator();
-            ImGui::Text("TTFT:      %7.1f ms", snapshot.timeToFirstTokenMs);
-            ImGui::Text("Prefill:   %7.1f ms", snapshot.prefillTimeMs);
-            ImGui::Text("Decode:    %7.1f ms", snapshot.decodeTimeMs);
-            ImGui::Text("Total:     %7.1f ms", snapshot.totalTimeMs);
-            ImGui::Text("Prompt:    %7u tok (%u cached)", snapshot.inputTokens, snapshot.cachedTokens);
-            ImGui::Text("Reuse:     %6.1f %%", reusePct);
-            ImGui::Text("Output:    %7u tok",  snapshot.outputTokens);
-            ImGui::Text("Throughput:%7.1f t/s", tps);
-        }
-        else
+        // -------------------------------------------------------------------------------------
+        // ASR. Rows come from ASRWhisperPerformanceData (one report per utterance) except the
+        // trailing Finalize row, which the sample measures itself - see below.
+        // -------------------------------------------------------------------------------------
+        if (ImGui::CollapsingHeader("ASR - speech to text", ImGuiTreeNodeFlags_DefaultOpen))
         {
-            ImGui::Text("GPT perf: waiting for inference...");
+            if (hasAsr)
+            {
+                // Derived metrics are not stored on the payload; compute them at the point of display.
+                const float computeRTF = (asr.inputAudioMs > 0)
+                    ? asr.inferenceTimeMs / float(asr.inputAudioMs) : 0.0f;
+                const float perWindowMs = (asr.windowCount > 0)
+                    ? asr.inferenceTimeMs / float(asr.windowCount) : 0.0f;
+                const float idlePct = (asr.wallClockMs > 0.0f)
+                    ? 100.0f * (1.0f - asr.inferenceTimeMs / asr.wallClockMs) : 0.0f;
+
+                PerfRow("First text", "Time until the first words come back.\n\n"
+                                      "You feel slightly more: the app buffers 200 ms of audio before sending "
+                                      "any. Silence counts too, so this can tick even if nothing was said.",
+                        "%7.1f ms", asr.timeToFirstTextMs);
+
+                PerfRow("Stall", "Time until the first inference runs.\n\n"
+                                 "Not wasted work. The plugin waits for 2 seconds of audio before it can "
+                                 "start. Lower stepMs to shrink it.",
+                        "%7.1f ms", asr.contextStallMs);
+
+                PerfRow("Compute", "Time actually spent running whisper, added up over every window.\n\n"
+                                   "Real GPU work. Waiting for audio is not counted, so this is much smaller "
+                                   "than Wall.",
+                        "%7.1f ms", asr.inferenceTimeMs);
+
+                PerfRow("Wall", "How long the whole stream lasted.\n\n"
+                                "Mostly you talking, not the model working. Do not divide Speech by this - "
+                                "it is always about 1 and tells you nothing.",
+                        "%7.1f ms", asr.wallClockMs);
+
+                PerfRow("Speech", "How much audio was transcribed.\n\n"
+                                  "Each sample counts once, even though the windows overlap and re-read it.",
+                        "%7u ms", asr.inputAudioMs);
+
+                PerfRow("Idle", "Share of the stream spent waiting for audio instead of working.\n\n"
+                                "High is normal - people talk slower than the model transcribes. Near 0 % "
+                                "means it is about to fall behind.",
+                        "%6.1f %%", idlePct);
+
+                PerfRow("Windows", "How many times the plugin ran, and what one run costs.\n\n"
+                                   "It re-transcribes a growing window every 2 seconds, so cost goes up the "
+                                   "more often it runs. Raising stepMs is the way to cut it.",
+                        "%4u (%.0f ms ea)", asr.windowCount, perWindowMs);
+
+                PerfRow("Output", "Tokens in the final transcript.\n\n"
+                                  "Interim guesses are not counted.",
+                        "%7u tok", asr.outputTokens);
+
+                PerfRow("RTF", "Compute divided by Speech.\n\n"
+                               "Under 1 means it transcribes faster than people talk. 0.2 means a fifth of "
+                               "the budget is used. Same direction as the TTS RTF.",
+                        "%7.3f", computeRTF);
+            }
+            else
+            {
+                ImGui::TextDisabled("  waiting for transcription...");
+            }
         }
+
+        // -------------------------------------------------------------------------------------
+        // GPT plugin telemetry (GPTPerformanceData, one report per call).
+        // -------------------------------------------------------------------------------------
+        if (ImGui::CollapsingHeader("GPT - text to text", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (hasGpt)
+            {
+                const float tps = (gpt.decodeTimeMs > 0.0f && gpt.outputTokens > 0)
+                    ? gpt.outputTokens * 1000.0f / gpt.decodeTimeMs : 0.0f;
+                const float reusePct = (gpt.inputTokens > 0)
+                    ? 100.0f * gpt.cachedTokens / gpt.inputTokens : 0.0f;
+
+                PerfRow("First token", "Time until the first token comes back.\n\n"
+                                       "Streaming calls only - blocking calls show 0.",
+                        "%7.1f ms", gpt.timeToFirstTokenMs);
+
+                PerfRow("Stall", "Setup time before the model starts.\n\n"
+                                 "Should be small and steady. A jump here is real overhead.",
+                        "%7.1f ms", gpt.contextStallMs);
+
+                PerfRow("Prefill", "Reading the new part of the prompt.\n\n"
+                                   "Cached tokens are skipped, which is why Reuse matters.",
+                        "%7.1f ms", gpt.prefillTimeMs);
+
+                PerfRow("Decode", "Writing the answer, one token at a time.\n\n"
+                                  "Grows with answer length. Throughput comes from this.",
+                        "%7.1f ms", gpt.decodeTimeMs);
+
+                PerfRow("Total", "The whole call: Stall + Prefill + Decode + dispatch.\n\n"
+                                 "The gap versus those three rows is dispatch cost.",
+                        "%7.1f ms", gpt.totalTimeMs);
+
+                PerfRow("Prompt", "Prompt tokens the model read, and how many came from cache.\n\n"
+                                  "Includes the whole chat history, not just your last message.",
+                        "%5u tok (%u cached)", gpt.inputTokens, gpt.cachedTokens);
+
+                PerfRow("Reuse", "Share of the prompt taken from cache instead of recomputed.\n\n"
+                                 "Higher is better, and should climb as the chat grows. A sudden drop means "
+                                 "the cache was thrown away.",
+                        "%6.1f %%", reusePct);
+
+                PerfRow("Output", "Tokens the model wrote this call.", "%7u tok", gpt.outputTokens);
+
+                PerfRow("Throughput", "Tokens per second while writing.\n\n"
+                                      "About 8-10 is reading speed, so above that it streams faster than you "
+                                      "can read.",
+                        "%7.1f t/s", tps);
+            }
+            else
+            {
+                ImGui::TextDisabled("  waiting for inference...");
+            }
+        }
+
+        // -------------------------------------------------------------------------------------
+        // TTS plugin telemetry (TTSChatterboxPerformanceData, one report per synthesised prompt).
+        // -------------------------------------------------------------------------------------
+        if (ImGui::CollapsingHeader("TTS - text to speech", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (hasTts)
+            {
+                // Compute per second of audio, matching ASR's RTF so the two read the same way.
+                const float rtf = (tts.outputAudioMs > 0)
+                    ? tts.inferenceTimeMs / float(tts.outputAudioMs) : 0.0f;
+
+                PerfRow("First audio", "Time until the first chunk of audio is ready.\n\n"
+                                       "With one chunk this equals Total - nothing is heard until it all "
+                                       "finishes.",
+                        "%7.1f ms", tts.timeToFirstAudioMs);
+
+                PerfRow("Stall", "Setup before the model starts: loading the voice and splitting the text.\n\n"
+                                 "A jump means the voice was reloaded.",
+                        "%7.1f ms", tts.contextStallMs);
+
+                PerfRow("Total", "The whole call.\n\n"
+                                 "All of it is real work - unlike ASR, the text is complete when the call "
+                                 "starts, so nothing here is spent waiting.",
+                        "%7.1f ms", tts.inferenceTimeMs);
+
+                PerfRow("Chunks", "How many pieces the text was split into, and what one costs.\n\n"
+                                  "Set by maxWordsPerChunk. One chunk means no streaming.",
+                        "%4u (%.0f ms ea)", tts.chunkCount,
+                        tts.chunkCount ? tts.inferenceTimeMs / tts.chunkCount : 0.0f);
+
+                PerfRow("Output", "How much speech was produced.",
+                        "%7u ms", tts.outputAudioMs);
+
+                PerfRow("RTF", "Total divided by Output.\n\n"
+                               "Under 1 means speech is made faster than you hear it, so playback has no "
+                               "gaps. Same direction as the ASR RTF.",
+                        "%7.3f", rtf);
+            }
+            else
+            {
+                ImGui::TextDisabled("  waiting for synthesis...");
+            }
+        }
+        // -------------------------------------------------------------------------------------
+        // Pipeline. Every row here is measured by the sample, not reported by IPerformanceTelemetry -
+        // the spans cross three plugins and the app's own queueing, so every row is starred. Last in the
+        // HUD because it summarises the per-stage sections above.
+        // -------------------------------------------------------------------------------------
+        if (ImGui::CollapsingHeader("Pipeline - end to end", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (hasPipe)
+            {
+                PerfRow("ASR*", "From the Stop click to the transcript being ready.\n\n"
+                                "The wait after you stop talking. 0 if you typed instead.\n\n"
+                                "* Timed by the sample, not the plugin.",
+                        "%7.1f ms", pipeLegMs[size_t(PipeStage::ASR)]);
+
+                PerfRow("GPT*", "From the transcript to GPT finishing.\n\n"
+                                "TTS is already speaking during this, so this row and TTS overlap. 0 if GPT "
+                                "is off.\n\n"
+                                "* Timed by the sample.",
+                        "%7.1f ms", pipeLegMs[size_t(PipeStage::GPT)]);
+
+                PerfRow("TTS*", "From the first sentence starting to the last one finishing.\n\n"
+                                "Overlaps GPT, so the three rows add up to more than Total. That is normal. "
+                                "Includes time spent waiting for GPT to write the next sentence. 0 if TTS "
+                                "is off.\n\n"
+                                "* Timed by the sample.",
+                        "%7.1f ms", pipeLegMs[size_t(PipeStage::TTS)]);
+
+                PerfRow("Total*", "From handing over the turn to the machine finishing.\n\n"
+                                  "Less than the three rows added up, because GPT and TTS run at the same "
+                                  "time. Audio keeps playing after this.\n\n"
+                                  "* Timed by the sample.",
+                        "%7.1f ms", pipeTotalMs);
+            }
+            else
+            {
+                ImGui::TextDisabled("  waiting for a full turn...");
+            }
+        }
+
     }
     ImGui::End();
 }
@@ -3135,6 +3393,112 @@ void NVIGIContext::DetachGPTTelemetry()
     }
 }
 
+void NVIGIContext::OnASRPerfEvent(const nvigi::PerformanceEvent* ev, void* userData)
+{
+    // Runs on the inference worker thread. Contract: return promptly, no re-entry.
+    auto* self = static_cast<NVIGIContext*>(userData);
+    if (!self || !ev) return;
+
+    if (auto* apd = nvigi::findStruct<nvigi::ASRWhisperPerformanceData>(static_cast<const nvigi::BaseStructure*>(&ev->_base)))
+    {
+        std::lock_guard<std::mutex> lk(self->m_asrPerfMtx);
+        self->m_asrPerfLast = *apd;
+        self->m_asrPerfHasSample = true;
+    }
+}
+
+void NVIGIContext::AttachASRTelemetry(nvigi::PluginID id)
+{
+    if (m_asrPerfApi) return; // already attached
+
+    nvigi::IPerformanceTelemetry* iperf{};
+    nvigi::Result rc = nvigiGetInterfaceDynamic(id, &iperf, m_core->loadInterface());
+    if (rc != nvigi::kResultOk || !iperf)
+    {
+        donut::log::info("ASR performance telemetry not available on this plugin (rc=0x%x)", rc);
+        return;
+    }
+
+    nvigi::PerformanceCallbackHandle h{};
+    if (iperf->registerCallback(&NVIGIContext::OnASRPerfEvent, this, &h) != nvigi::kResultOk)
+    {
+        auto unloadFn = m_core->unloadInterface();
+        unloadFn(id, iperf);
+        return;
+    }
+    m_asrPerfApi = iperf;
+    m_asrPerfHandle = h;
+    m_asrPerfPluginId = id;
+}
+
+void NVIGIContext::DetachASRTelemetry()
+{
+    if (!m_asrPerfApi) return;
+    m_asrPerfApi->unregisterCallback(m_asrPerfHandle);
+    auto unloadFn = m_core->unloadInterface();
+    unloadFn(m_asrPerfPluginId, m_asrPerfApi);
+    m_asrPerfApi = nullptr;
+    m_asrPerfHandle = 0;
+    {
+        std::lock_guard<std::mutex> lk(m_asrPerfMtx);
+        m_asrPerfHasSample = false;
+        m_asrPerfLast = {};
+    }
+}
+
+void NVIGIContext::OnTTSPerfEvent(const nvigi::PerformanceEvent* ev, void* userData)
+{
+    // Runs on the inference worker thread. Contract: return promptly, no re-entry.
+    auto* self = static_cast<NVIGIContext*>(userData);
+    if (!self || !ev) return;
+
+    if (auto* tpd = nvigi::findStruct<nvigi::TTSChatterboxPerformanceData>(static_cast<const nvigi::BaseStructure*>(&ev->_base)))
+    {
+        std::lock_guard<std::mutex> lk(self->m_ttsPerfMtx);
+        self->m_ttsPerfLast = *tpd;
+        self->m_ttsPerfHasSample = true;
+    }
+}
+
+void NVIGIContext::AttachTTSTelemetry(nvigi::PluginID id)
+{
+    if (m_ttsPerfApi) return; // already attached
+
+    nvigi::IPerformanceTelemetry* iperf{};
+    nvigi::Result rc = nvigiGetInterfaceDynamic(id, &iperf, m_core->loadInterface());
+    if (rc != nvigi::kResultOk || !iperf)
+    {
+        donut::log::info("TTS performance telemetry not available on this plugin (rc=0x%x)", rc);
+        return;
+    }
+
+    nvigi::PerformanceCallbackHandle h{};
+    if (iperf->registerCallback(&NVIGIContext::OnTTSPerfEvent, this, &h) != nvigi::kResultOk)
+    {
+        auto unloadFn = m_core->unloadInterface();
+        unloadFn(id, iperf);
+        return;
+    }
+    m_ttsPerfApi = iperf;
+    m_ttsPerfHandle = h;
+    m_ttsPerfPluginId = id;
+}
+
+void NVIGIContext::DetachTTSTelemetry()
+{
+    if (!m_ttsPerfApi) return;
+    m_ttsPerfApi->unregisterCallback(m_ttsPerfHandle);
+    auto unloadFn = m_core->unloadInterface();
+    unloadFn(m_ttsPerfPluginId, m_ttsPerfApi);
+    m_ttsPerfApi = nullptr;
+    m_ttsPerfHandle = 0;
+    {
+        std::lock_guard<std::mutex> lk(m_ttsPerfMtx);
+        m_ttsPerfHasSample = false;
+        m_ttsPerfLast = {};
+    }
+}
+
 void NVIGIContext::BuildUI()
 {
 
@@ -3155,16 +3519,10 @@ void NVIGIContext::BuildUI()
     BuildModelsStatusUI();
     BuildOptionsUI();
     BuildChatUI();
-    BuildGPTPerfUI();
+    BuildPerfUI();
 }
 
-void NVIGIContext::GetVRAMStats(size_t& current, size_t& budget)
+bool NVIGIContext::GetVRAMStats(size_t& current, size_t& budget) const
 {
-    DXGI_QUERY_VIDEO_MEMORY_INFO videoMemoryInfo{};
-    if (m_targetAdapter)
-    {
-        m_targetAdapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &videoMemoryInfo);
-    }
-    current = videoMemoryInfo.CurrentUsage;
-    budget = videoMemoryInfo.Budget;
+    return m_videoMemory.Query(current, budget);
 }

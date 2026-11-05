@@ -14,7 +14,7 @@ The following placeholders are used in this document:
 
 Also note that the NVIGI SDK can be used on an ARM64 device in x64 emulation mode.  In that case, use `x64` as the target platform and build on an x64 machine as normal.  The resulting x64 binaries run on the ARM64 device via Windows emulation.  Remote debugging is still required: the x64 machine acts as the debugging host and connects to `msvsmon.exe` running on the ARM64 device, exactly as described in the remote debugging section of this document — the only difference is that the x64 build and x64 project settings are used rather than ARM64.
 
-> **IMPORTANT:** The NVIGI 1.7.0 RTX Spark Developer Preview:
+> **IMPORTANT:** The NVIGI 1.8.0 RTX Spark Developer Preview:
 >- Does NOT support building for the ARM64 target the **core libraries** or the **plugins themselves** from the full source posted to GitHub.
 >- DOES still support building the entire SDK (inc. core and plugins) x64 target from GitHub source
 >- DOES support building the samples provided with the binary releases from the source in the release packs for either platform.
@@ -25,7 +25,7 @@ Also note that the NVIGI SDK can be used on an ARM64 device in x64 emulation mod
 ## Prerequisites
 
 
-| NVIGI version 1.7.0 | Minimum                                                                                  | Recommended                    |
+| NVIGI version 1.8.0 | Minimum                                                                                  | Recommended                    |
 | :-------------------- | :----------------------------------------------------------------------------------------- | :------------------------------- |
 | GPU                 | RTX 30x0/A600                                                                            | RTX 4080/4090 or RTX 5080/5090 |
 | VRAM                | 8GB                                                                                      | 12GB                           |
@@ -34,6 +34,8 @@ Also note that the NVIGI SDK can be used on an ARM64 device in x64 emulation mod
 | Development Tools   | VS Code or VS2022 with [SDK 10.0.22621+](https://go.microsoft.com/fwlink/?linkid=2250105) |                                |
 
 > NOTE: Some plugins only support RTX 40x0 and above, and will not be available on RTX 30x0.
+
+> NOTE: The [Stable Diffusion 3D sample with FLUX](Samples3DSD.md#vram-requirements) requires at least **10 GB of VRAM**; **12 GB or more is recommended**. The general 8 GB minimum does not cover this workflow.
 
 For ARM64 cross-compilation, the following additional requirements apply:
 

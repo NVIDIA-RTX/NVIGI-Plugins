@@ -2,6 +2,10 @@
 
 The standalone Stable Diffusion 3D sample, `nvigi.3d.sd`, combines NVIGI Stable Diffusion plugins with the Donut renderer. It presents the Sponza scene together with an asset editor that can generate and apply textures while rendering continues. The existing [`nvigi.3d`](Samples3D.md) sample remains the ASR, GPT, and TTS conversational sample.
 
+## VRAM Requirements
+
+Running the sample with a FLUX model requires a GPU with **at least 10 GB of VRAM**. **12 GB or more is recommended** to leave additional headroom. The sample and FLUX model have been observed using approximately **8.5 GB of VRAM together**, exceeding the capacity of an 8 GB GPU. Actual usage depends on the model, backend, scene, and whether an additional material-map model is loaded.
+
 ## Launching the Sample
 
 These instructions use the following path placeholders, which refer to locations that differ between a binary developer pack and a GitHub source tree:

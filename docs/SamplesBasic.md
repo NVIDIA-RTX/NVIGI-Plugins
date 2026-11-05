@@ -19,15 +19,6 @@ The basic sample requires the following models:
 
 See the top-level documentation that shipped with your development pack for information on how to download these models.
 
-## Cloud Models
-
-| Plugin | Model Name | GUID | URL |
-| ------ | ---------- | ---- | ---- |
-| nvigi.plugin.gpt.cloud.rest | gpt-3.5-turbo | E9102ACB-8CD8-4345-BCBF-CCF6DC758E58 | https://api.openai.com/v1/chat/completions | 
-| nvigi.plugin.gpt.cloud.rest | Llama 3.1 8B Instruct | 40EE38B1-D89E-4B5C-A85C-B82FAB7541B9 | https://integrate.api.nvidia.com/v1/chat/completions |
-
-> NOTE: These are just two popular models, for more details on model repository please read the `ProgrammingGuideAI` located in the NVIGI Core SDK.
-
 ## How to Use the Basic Sample
 
 When run, the sample should launch a console (or use the one from which it was run); it will await user input.  The user may do one of three things at the prompt:

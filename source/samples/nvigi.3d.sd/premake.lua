@@ -6,6 +6,9 @@ if os.istarget("windows") then
 group "samples"
 
 local donut_dir = externaldir .. "donut"
+-- NV_ARM64_BEGIN
+local donut_dir_arm64 = externaldir.."donut_arm64"
+-- NV_ARM64_END
 local sample_dir = _SCRIPT_DIR
 local shared_3d_src = ROOT .. "source/samples/nvigi.3d/src/"
 
@@ -38,6 +41,7 @@ project "nvigi.3d.sd"
 		shared_3d_src .. "NVIGISample.cpp",
 		shared_3d_src .. "RenderTargets.h",
 		shared_3d_src .. "UIData.h",
+		shared_3d_src .. "Vram.hpp",
 		shared_3d_src .. "DeviceManagerOverride/**.cpp",
 		coresdkdir .. "source/utils/**.h",
 		ROOT .. "source/samples/shared/cxx_wrappers/core.hpp",
@@ -81,40 +85,52 @@ project "nvigi.3d.sd"
 		ROOT .. "nvigi_core/source/plugins/nvigi.hwi/cuda",
 		ROOT .. "nvigi_core/source/plugins/nvigi.hwi/common",
 		ROOT,
-		donut_dir .. "/include",
-		donut_dir .. "/nvrhi/include",
-		donut_dir .. "/thirdparty/glfw/include",
-		donut_dir .. "/thirdparty/imgui",
-		donut_dir .. "/thirdparty/taskflow",
-		donut_dir .. "/nvrhi/thirdparty/DirectX-Headers/include",
-		donut_dir .. "/nvrhi/thirdparty/Vulkan-Headers/include"
 	}
 
 	filter { "platforms:x64" }
+		includedirs {
+			donut_dir.."/include",
+			donut_dir.."/nvrhi/include",
+			donut_dir.."/thirdparty/glfw/include",
+			donut_dir.."/thirdparty/imgui",
+			donut_dir.."/thirdparty/taskflow",
+			donut_dir.."/nvrhi/thirdparty/DirectX-Headers/include",
+			donut_dir.."/nvrhi/thirdparty/Vulkan-Headers/include"
+		}
+
 		libdirs {
-			donut_dir .. "/%{cfg.buildcfg}",
-			donut_dir .. "/nvrhi/%{cfg.buildcfg}",
-			donut_dir .. "/thirdparty/%{cfg.buildcfg}",
-			donut_dir .. "/thirdparty/glfw/src/%{cfg.buildcfg}",
-			donut_dir .. "/thirdparty/miniz/%{cfg.buildcfg}",
-			donut_dir .. "/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}",
-			donut_dir .. "/ShaderMake/%{cfg.buildcfg}",
+			donut_dir.."/%{cfg.buildcfg}",
+			donut_dir.."/nvrhi/%{cfg.buildcfg}",
+			donut_dir.."/thirdparty/%{cfg.buildcfg}",
+			donut_dir.."/thirdparty/glfw/src/%{cfg.buildcfg}",
+			donut_dir.."/thirdparty/miniz/%{cfg.buildcfg}",
+			donut_dir.."/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}",
+			donut_dir.."/ShaderMake/%{cfg.buildcfg}",
 		}
 	filter {}
 
--- NV_ARM64_BEGIN
+	-- NV_ARM64_BEGIN
 	filter { "platforms:ARM64" }
+		includedirs {
+			donut_dir_arm64.."/include",
+			donut_dir_arm64.."/nvrhi/include",
+			donut_dir_arm64.."/thirdparty/glfw/include",
+			donut_dir_arm64.."/thirdparty/imgui",
+			donut_dir_arm64.."/thirdparty/taskflow",
+			donut_dir_arm64.."/nvrhi/thirdparty/DirectX-Headers/include",
+			donut_dir_arm64.."/nvrhi/thirdparty/Vulkan-Headers/include"
+		}
+
 		libdirs {
-			donut_dir .. "/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/nvrhi/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/thirdparty/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/thirdparty/glfw/src/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/thirdparty/miniz/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir .. "/ShaderMake/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/nvrhi/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/glfw/src/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/miniz/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/ShaderMake/%{cfg.buildcfg}_%{cfg.platform}",
 		}
 	filter {}
--- NV_ARM64_END
 
 	links {
 		"donut_core.lib",
@@ -159,9 +175,18 @@ project "nvigi.3d.sd"
 	filter {}
 
 	-- Donut ships the runtime D3D12 and Vulkan shader trees together.
-	postbuildcommands {
-		'{COPYDIR} ' .. donut_dir .. '/shaders %{cfg.buildtarget.directory}/shaders'
-	}
+	filter { "platforms:x64" }
+		postbuildcommands {
+			'{COPYDIR} ' .. donut_dir .. '/shaders %{cfg.buildtarget.directory}/shaders'
+		}
+	filter {}
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		postbuildcommands {
+			'{COPYDIR} ' .. donut_dir_arm64 .. '/shaders %{cfg.buildtarget.directory}/shaders'
+		}
+	filter {}
+-- NV_ARM64_END
 
 group ""
 

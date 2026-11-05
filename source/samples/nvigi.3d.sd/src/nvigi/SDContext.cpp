@@ -279,7 +279,7 @@ bool SDContext::ModelsComboBox(
             ImGuiInputTextFlags_EnterReturnsTrue))
         {
             vramBudget = std::max(0, vramBudget);
-            if (m_maxVRAMMb)
+            if (m_hasVRAMBudget)
                 vramBudget = std::min(vramBudget, static_cast<int>(m_maxVRAMMb));
             stage.vramBudget = static_cast<size_t>(vramBudget);
         }

@@ -59,14 +59,14 @@ project "nvigi.plugin.embed.ggml.cuda"
 -- NV_ARM64_BEGIN
 	filter { "platforms:ARM64" }
 		includedirs {
-			externaldir .."cuda-arm64/include",
+			externaldir .."cuda/include",
 			externaldir .. "llama.cpp-arm64/common", 
 			externaldir .. "llama.cpp-arm64/ggml/include", 
 			externaldir .. "llama.cpp-arm64/include",
 		}
 	
 		libdirs {
-			externaldir .."cuda-arm64/lib/arm64",
+			externaldir .."cuda/lib/arm64",
 			externaldir .. "llama.cpp-arm64/cuda/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
 		}
 		links {

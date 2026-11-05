@@ -63,13 +63,13 @@ project "nvigi.plugin.asr.ggml.cuda"
 		includedirs {
 			externaldir .."whisper.cpp-arm64/include", 
 			externaldir .."whisper.cpp-arm64/ggml/include", 
-			externaldir .."cuda-arm64/include"
+			externaldir .."cuda/include"
 		}
 		vpaths { ["ggml"] = {
 			externaldir .."whisper.cpp-arm64/include/**.h"
 		}}
 		libdirs {
-			externaldir .."cuda-arm64/lib/arm64",
+			externaldir .."cuda/lib/arm64",
 			externaldir .."whisper.cpp-arm64/cuda/lib/".."%{iif(cfg.buildcfg:startswith(\"Debug\"), \"Debug\", \"NotDebug\")}",
 		}
 		links {
@@ -89,7 +89,7 @@ project "nvigi.plugin.asr.ggml.cuda"
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 		
-	links {"ggml-cuda","ggml-base","ggml-cpu","whisper","ggml", "cuda", "cublas", "winmm"}
+	links {"ggml-cuda","ggml-base","ggml-cpu","whisper","parakeet","ggml", "cuda", "cublas", "winmm"}
 	add_cuda_dependencies()
 
 project "nvigi.plugin.asr.ggml.vk"
@@ -170,7 +170,7 @@ project "nvigi.plugin.asr.ggml.vk"
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 		
-	links {"whisper","ggml", "ggml-base","ggml-cpu","ggml-vulkan", "winmm", "vulkan-1"}
+	links {"whisper","parakeet","ggml", "ggml-base","ggml-cpu","ggml-vulkan", "winmm", "vulkan-1"}
 group ""
 
 if os.istarget("windows") then
@@ -250,7 +250,7 @@ project "nvigi.plugin.asr.ggml.cpu"
 
 	vpaths { ["impl"] = {"../*.h", "./*.h", "./*.cpp" }}
 
-	links {"whisper","ggml", "ggml-base","ggml-cpu","winmm"}	
+	links {"whisper","parakeet","ggml", "ggml-base","ggml-cpu","winmm"}	
 
 
 group ""

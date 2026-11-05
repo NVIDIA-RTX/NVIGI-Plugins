@@ -56,7 +56,7 @@ nvigi::vulkan::VulkanConfig MakeVulkanConfigForBackend(
 
     nvigi::vulkan::VulkanConfig config{};
     if (backend == "vulkan")
-        config.physical_device = rendererConfig.physical_device;
+        config = rendererConfig;
     return config;
 }
 }
@@ -251,7 +251,6 @@ bool SDContext::InitializePreDeviceCreate(
     donut::app::DeviceManager* deviceManager,
     donut::app::DeviceCreationParameters& params)
 {
-    nvrhi::RefCountPtr<IDXGIAdapter> dxgiAdapter;
     uint32_t index = 0;
 
     if (m_api == nvrhi::GraphicsAPI::D3D12)
@@ -274,7 +273,6 @@ bool SDContext::InitializePreDeviceCreate(
         {
             if (adapter.vendorID == 0x10DE)
             {
-                dxgiAdapter = adapter.dxgiAdapter;
                 params.adapterIndex = index;
                 break;
             }
@@ -295,7 +293,6 @@ bool SDContext::InitializePreDeviceCreate(
                 if (SUCCEEDED(adapter->GetDesc(&desc)) &&
                     (desc.VendorId == 0x10DE || desc.VendorId == 0x1002))
                 {
-                    dxgiAdapter = adapter;
                     params.adapterIndex = index;
                     break;
                 }
@@ -305,17 +302,14 @@ bool SDContext::InitializePreDeviceCreate(
         }
     }
 
-    if (dxgiAdapter && dxgiAdapter->QueryInterface(
-        __uuidof(IDXGIAdapter3),
-        reinterpret_cast<void**>(m_targetAdapter.GetAddressOf())) != S_OK)
-        return false;
-
     return true;
 }
 
 void SDContext::SetDevice(nvrhi::IDevice* device)
 {
     m_device = device;
+    if (!m_videoMemory.Initialize(device))
+        donut::log::warning("Video memory telemetry is unavailable for the rendering device");
     if (!m_device || m_api != nvrhi::GraphicsAPI::D3D12)
         return;
 
@@ -383,8 +377,9 @@ bool SDContext::InitializePostDevice()
 
     size_t currentVram = 0;
     size_t budget = 0;
-    GetVRAMStats(currentVram, budget);
-    m_maxVRAMMb = budget / (1024 * 1024);
+    m_hasVRAMBudget = GetVRAMStats(currentVram, budget) && budget / (1024 * 1024) > 0;
+    if (m_hasVRAMBudget)
+        m_maxVRAMMb = budget / (1024 * 1024);
 
     if (m_hwiCommon)
         m_hwiCommon->SetGpuInferenceSchedulingMode(m_schedulingMode);
@@ -595,18 +590,13 @@ void SDContext::Shutdown()
     m_d3d12Queue = nullptr;
     m_d3d12ComputeQueue = nullptr;
     m_d3d12CopyQueue = nullptr;
-    m_targetAdapter = nullptr;
+    m_videoMemory.Reset();
     m_device = nullptr;
 }
 
-void SDContext::GetVRAMStats(size_t& current, size_t& budget) const
+bool SDContext::GetVRAMStats(size_t& current, size_t& budget) const
 {
-    DXGI_QUERY_VIDEO_MEMORY_INFO memoryInfo{};
-    if (m_targetAdapter)
-        m_targetAdapter->QueryVideoMemoryInfo(
-            0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memoryInfo);
-    current = memoryInfo.CurrentUsage;
-    budget = memoryInfo.Budget;
+    return m_videoMemory.Query(current, budget);
 }
 
 void SDContext::FramerateLimit()

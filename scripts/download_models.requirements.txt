@@ -1,0 +1,4 @@
+# Optional: if pycurl is not installed, download_models.py falls back to the `curl` executable on PATH.
+pycurl
+# Only needed for models distributed as .7z archives.
+py7zr

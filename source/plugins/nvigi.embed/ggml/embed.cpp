@@ -27,6 +27,7 @@
 #include "log.h"
 
 #if GGML_USE_CUBLAS
+#include "source/shared/nvigi_cuda_driver.h"
 #include "source/core/nvigi.api/nvigi_cuda.h"
 #include "source/utils/nvigi.hwi/cuda/push_poppable_cuda_context.h"
 #include <cuda.h>
@@ -719,10 +720,42 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
     info.build = GIT_BRANCH_AND_LAST_COMMIT;
     info.interfaces = { plugin::getInterfaceInfo<IEmbed>() };
 
-    //! We can run on any driver or GPU sku
+    //! The CPU/Vulkan backends run on any driver or GPU sku
     info.minDriver = {};
     info.minOS = { NVIGI_DEF_MIN_OS_MAJOR, NVIGI_DEF_MIN_OS_MINOR, NVIGI_DEF_MIN_OS_BUILD };
     info.minGPUArch = {};
+
+#ifdef GGML_USE_CUBLAS
+    //! The prebuilt llama.cpp CUDA backend is built with CUDA 13.4 but ships no Blackwell SASS, so
+    //! there the driver has to JIT its PTX and that only works from the CUDA 13.4 driver generation
+    //! on. Pre-Blackwell parts load the prebuilt cubins directly, so they keep the regular min spec.
+    //! ARM64 uses the separate CUDA driver floor applied below.
+    nvigi::system::ISystem* isystem{};
+    if (!framework::getInterface(framework, nvigi::core::framework::kId, &isystem))
+    {
+        NVIGI_LOG_ERROR("Missing interface from core framework");
+        return kResultInvalidState;
+    }
+
+    const nvigi::system::SystemCaps* caps = isystem->getSystemCaps();
+    if (!((caps->flags & SystemFlags::eARM64Native) || (caps->flags & SystemFlags::eARM64Emu)))
+    {
+        for (uint32_t i = 0; i < caps->adapterCount; i++)
+        {
+            const nvigi::system::Adapter* adapter = caps->adapters[i];
+            if (adapter->vendor == VendorId::eNVDA && adapter->architecture >= NVIGI_BLACKWELL_GPU_ARCH)
+            {
+                info.minDriver = { NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MAJOR, NVIGI_LLAMACPP_CUDA_MIN_DRIVER_MINOR, NVIGI_LLAMACPP_CUDA_MIN_DRIVER_BUILD };
+                break;
+            }
+        }
+    }
+
+    plugin::applyArm64CudaDriverMinimum(info.minDriver, caps->flags);
+
+    // Must release, as we may not have the chance to release it later if we are not registered
+    framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, isystem);
+#endif
 
     // ggml plugin - add system requirements
 #ifndef NVIGI_ARM64

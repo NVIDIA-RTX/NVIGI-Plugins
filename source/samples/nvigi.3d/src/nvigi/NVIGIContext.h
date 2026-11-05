@@ -37,6 +37,7 @@
 #include "cxx_wrappers/tts/tts.hpp"
 #include "cxx_wrappers/d3d12.hpp"
 #include "cxx_wrappers/vulkan.hpp"
+#include "../Vram.hpp"
 
 // Needed to avoid pulling in whole of windows.h to use nvtx
 // NV_ARM64_BEGIN
@@ -177,7 +178,7 @@ private:
     
 public:
 
-    void GetVRAMStats(size_t& current, size_t& budget);
+    bool GetVRAMStats(size_t& current, size_t& budget) const;
 
     void LaunchASR();
     void StopASR();
@@ -201,7 +202,7 @@ public:
     bool BuildOptionsUI();
     void BuildModelsStatusUI();
     void BuildChatUI();
-    void BuildGPTPerfUI();
+    void BuildPerfUI();
     void BuildUI();
 
     static void PresentEnd(donut::app::DeviceManager& manager, uint32_t i);
@@ -329,6 +330,54 @@ public:
     bool m_gptPerfHasSample{false};
     static void OnGPTPerfEvent(const nvigi::PerformanceEvent* ev, void* userData);
 
+    // ASR performance telemetry - populated by IPerformanceTelemetry callbacks.
+    // One sample per stream (one utterance), so a single last-value snapshot is enough.
+    void AttachASRTelemetry(nvigi::PluginID id);
+    void DetachASRTelemetry();
+    nvigi::PluginID m_asrPerfPluginId{};
+    nvigi::IPerformanceTelemetry* m_asrPerfApi{};
+    nvigi::PerformanceCallbackHandle m_asrPerfHandle{};
+    std::mutex m_asrPerfMtx;
+    nvigi::ASRWhisperPerformanceData m_asrPerfLast{};
+    bool m_asrPerfHasSample{false};
+    static void OnASRPerfEvent(const nvigi::PerformanceEvent* ev, void* userData);
+
+    // TTS performance telemetry - populated by IPerformanceTelemetry callbacks.
+    // One sample per synthesis (one prompt), so a single last-value snapshot is enough.
+    void AttachTTSTelemetry(nvigi::PluginID id);
+    void DetachTTSTelemetry();
+    nvigi::PluginID m_ttsPerfPluginId{};
+    nvigi::IPerformanceTelemetry* m_ttsPerfApi{};
+    nvigi::PerformanceCallbackHandle m_ttsPerfHandle{};
+    std::mutex m_ttsPerfMtx;
+    nvigi::TTSChatterboxPerformanceData m_ttsPerfLast{};
+    bool m_ttsPerfHasSample{false};
+    static void OnTTSPerfEvent(const nvigi::PerformanceEvent* ev, void* userData);
+
+    // End-to-end pipeline latency, measured by the sample: the span crosses ASR -> GPT -> TTS plus
+    // this app's own queueing, so no single plugin can report it. The clock starts when the user hands
+    // the turn over (ASR Stop click, or Enter when typing), not when they start talking.
+    //
+    // Each leg is that stage's own real span within the turn. ASR and GPT are strictly sequential -
+    // GPT cannot start until the transcript exists - but TTS begins as soon as the first complete
+    // sentence is available and therefore runs CONCURRENTLY with the rest of GPT. So the legs
+    // deliberately do NOT sum to Total; Total is the real wall clock.
+    //
+    // Written from the TTS worker thread and read on the render thread, hence the mutex.
+    enum class PipeStage { ASR = 0, GPT = 1, TTS = 2, Count = 3 };
+    void BeginPipelineTiming();
+    void NotePipelineStageDone(PipeStage stage);
+    void NotePipelineTTSStart();
+    std::mutex m_pipeMtx;
+    std::chrono::steady_clock::time_point m_pipeStart{};
+    std::chrono::steady_clock::time_point m_pipeLastMark{};   // end of the last sequential stage
+    std::chrono::steady_clock::time_point m_pipeTtsStart{};   // first sentence to start synthesising
+    bool  m_pipeRunning{false};
+    bool  m_pipeTtsStarted{false};
+    float m_pipeLegMs[size_t(PipeStage::Count)]{};
+    float m_pipeTotalMs{};
+    bool  m_pipeHasSample{false};
+
     int m_adapter = -1;
     
     // MODERNIZED: Use Core wrapper instead of raw function pointers
@@ -380,16 +429,16 @@ public:
 
 #ifdef USE_DX12
     nvigi::d3d12::D3D12Config m_d3d12_config{};
-    nvrhi::RefCountPtr<IDXGIAdapter3> m_targetAdapter;
 #endif
 #ifdef USE_VULKAN
     nvigi::vulkan::VulkanConfig m_vk_config{};
 #endif
     nvrhi::GraphicsAPI m_api = nvrhi::GraphicsAPI::D3D12;
+    nvigi::samples::VideoMemoryInfo m_videoMemory;
     size_t m_maxVRAM = 0;
+    bool m_hasVRAMBudget = false;
     uint32_t m_schedulingMode = nvigi::SchedulingMode::kPrioritizeCompute;
 
-	SimpleTimer m_asrTimer;
     SimpleTimer m_ttsFirstAudioTimer;
 
     // nvtxRangeStart/End (not scoped_range): begin/end split across send vs poll callbacks.

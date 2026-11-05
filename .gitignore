@@ -5,7 +5,7 @@ _nvigi_pack/
 _reshade/
 _sdk/
 bin/
-include/
+/include/
 docs/_*/
 /coresdk
 __pycache__/
@@ -59,3 +59,7 @@ basic_gpt.bat
 basic_asr.bat
 basic_tts.bat
 .codex_tmp/
+
+# replay test output bitmaps
+source/tests/replay_test/external/cs2__2023_03_31__VK/screenshot.bmp
+source/tests/replay_test/external/cs2__2023_03_31__VK/Thumbs.db

@@ -32,8 +32,7 @@ For cloud inference, configure the model in your cloud provider dashboard:
 
 | Plugin | Model Name | GUID | URL |
 | ------ | ---------- | ---- | ---- |
-| nvigi.plugin.gpt.cloud.rest | gpt-3.5-turbo | E9102ACB-8CD8-4345-BCBF-CCF6DC758E58 | https://api.openai.com/v1/chat/completions | 
-| nvigi.plugin.gpt.cloud.rest | Llama 3.1 8B Instruct | 40EE38B1-D89E-4B5C-A85C-B82FAB7541B9 | https://integrate.api.nvidia.com/v1/chat/completions |
+| nvigi.plugin.gpt.cloud.rest | gpt-6-luna (untested example, requires an OpenAI API key) | 19414A39-25F7-2A2B-DDBA-29066581A669 | https://api.openai.com/v1/chat/completions |
 | nvigi.plugin.gpt.cloud.rest | Local LlamaCPP Server | 77A3AC99-0000-0000-0000-000000000000 | http://localhost:8080/v1/chat/completions |
 
 See the top-level documentation that shipped with your development pack for information on how to download these models.
@@ -64,20 +63,6 @@ bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.m
 5. Type your message at the `User>` prompt and press Enter
 6. The AI response will stream token-by-token to the console
 7. Continue the conversation or type `quit`/`exit` to exit
-
-### Cloud Provider Usage
-
-To use a cloud provider (e.g., OpenAI):
-
-```sh
-bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_API_KEY --guid "{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}"
-```
-
-To use NVIDIA NIM:
-
-```sh
-bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_NVIDIA_API_KEY --guid "{40EE38B1-D89E-4B5C-A85C-B82FAB7541B9}"
-```
 
 ### Local LlamaCPP
 
@@ -138,10 +123,13 @@ bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.m
 
 A ready-to-use example body ships with the sample as `cloud_test.json`. The JSON
 overrides the request built from the model card, including the `model` field, so
-the body must name a model the endpoint actually serves:
+the body must name a model the endpoint actually serves. The shipped `cloud_test.json`
+targets `gpt-6-luna` on the OpenAI endpoint:
+
+> NOTE: This example is untested and requires your own OpenAI API key.
 
 ```sh
-bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token YOUR_KEY --guid "{40EE38B1-D89E-4B5C-A85C-B82FAB7541B9}" --json custom_request.json
+bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> --backend cloud --token sk-... --guid "{19414A39-25F7-2A2B-DDBA-29066581A669}" --json cloud_test.json
 ```
 
 ## API Patterns Demonstrated
@@ -210,20 +198,13 @@ bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.m
 
 ### OpenAI
 
+> NOTE: This configuration is an untested example and requires your own OpenAI API key.
+
 ```sh
 bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> ^
     --backend cloud ^
     --token sk-... ^
-    --guid "{E9102ACB-8CD8-4345-BCBF-CCF6DC758E58}"
-```
-
-### NVIDIA NIM
-
-```sh
-bin\<SDK_PLATFORM>\<Configuration>\nvigi.basic.gpt.cxx.exe --models data/nvigi.models --sdk bin\<SDK_PLATFORM>\<Configuration> ^
-    --backend cloud ^
-    --token nvapi-... ^
-    --guid "{01F43B70-CE23-42CA-9606-74E80C5ED0B6}"
+    --guid "{19414A39-25F7-2A2B-DDBA-29066581A669}"
 ```
 
 ### Custom OpenAI-Compatible API

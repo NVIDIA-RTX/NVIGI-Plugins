@@ -21,29 +21,25 @@ def get_components(externals):
     # Packman rows for this plugin family (x64).
     whispercpp_ext = [
         {"dep":"whispercpp", "target":"win-x64", "path":"external/whisper.cpp",
-         "name":"whispercpp", "version":"98c55af_x64-windows", "host_platform":"windows-x86_64"},
+         "name":"whispercpp", "version":"3dd8657_x64-windows", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-         {"dep":"whispercpp", "target":"win-arm64", "path":"external/whisper.cpp-arm64",
-         "name":"whispercpp", "version":"ec9fe46_arm64-windows","host_platform":"windows-x86_64"},
+         {"dep":"whispercpp-arm64", "target":"win-arm64", "path":"external/whisper.cpp-arm64",
+         "name":"whispercpp", "version":"3dd8657_arm64-windows","host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
 
     whispercpp_d3d12_ext = [
         {"dep":"whispercpp-d3d12", "target":"win-x64", "path":"external/whisper.cpp-d3d12",
-         "name":"whispercpp", "version":"98c55af_x64-windows_d3d12", "host_platform":"windows-x86_64"},
+         "name":"whispercpp", "version":"3dd8657_x64-windows_d3d12", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"whispercpp-d3d12", "target":"win-arm64", "path":"external/whisper.cpp-d3d12-arm64",
+        {"dep":"whispercpp-d3d12-arm64", "target":"win-arm64", "path":"external/whisper.cpp-d3d12-arm64",
          # TODO the -2 is because the origin packaging somehow missed the debug components.  No change was made to the tree
-         "name":"whispercpp", "version":"ec9fe46_arm64-windows_d3d12","host_platform":"windows-x86_64"},
+         "name":"whispercpp", "version":"3dd8657_arm64-windows_d3d12","host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
     
-    nvapi_ext = [{"dep":"nvapi", "target":"win-x64", "path":"external/nvapi",
-                  "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"},
-    # NV_ARM64_BEGIN
-        {"dep":"nvapi_arm64", "target":"win-arm64", "path":"external/nvapi-arm64", 
-                               "name":"nvapi_internal_x64_aarch64", "version":"580.87","host_platform":"windows-x86_64"}
-    # NV_ARM64_END
+    nvapi_ext = [{"dep":"nvapi", "target":"all", "path":"external/nvapi",
+                               "name":"nvapi", "version":"r615-dev","host_platform":"windows-x86_64"}
                  ]
 
     components = {
@@ -51,7 +47,7 @@ def get_components(externals):
             'platforms': supported_platforms,
             'sharedlib': ['nvigi.plugin.asr.ggml.cpu'],
             'docs': ['ProgrammingGuideASRWhisper.md'],
-            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h'],
+            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.asr/nvigi_asr_whisper.h', 'plugins/nvigi.asr/ggml', 'shared'],
             'externals': [externals['nlohmann_json_ext'], whispercpp_ext, externals['nvtx_ext']],
             'premake': 'source/plugins/nvigi.asr/ggml/premake.lua',
@@ -65,7 +61,7 @@ def get_components(externals):
             '3rdparty_private': agilityDlls,
             'sharedlib': ['nvigi.plugin.asr.ggml.d3d12'],
             'docs': ['ProgrammingGuideASRWhisper.md'],
-            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h'],
+            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.asr/nvigi_asr_whisper.h', 'plugins/nvigi.asr/ggml', 'shared'],
             'externals': [externals['nlohmann_json_ext'], whispercpp_ext, externals['agility_sdk_ext'], externals['nvtx_ext']],
             'externals_private': [externals['agility_sdk_redist_ext'], whispercpp_d3d12_ext, externals['dxc_redist_ext']],
@@ -80,7 +76,7 @@ def get_components(externals):
             '3rdparty_private': agilityDlls,
             'sharedlib': ['nvigi.plugin.asr.ggml.cuda'],
             'docs': ['ProgrammingGuideASRWhisper.md'],
-            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h'],
+            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.asr/nvigi_asr_whisper.h', 'plugins/nvigi.asr/ggml', 'shared'],
             'externals': [externals['nlohmann_json_ext'], whispercpp_ext, externals['cuda_ext'], externals['nvtx_ext']],
             'premake': 'source/plugins/nvigi.asr/ggml/premake.lua',
@@ -92,7 +88,7 @@ def get_components(externals):
             'platforms': supported_platforms,
             'sharedlib': ['nvigi.plugin.asr.ggml.vk'],
             'docs': ['ProgrammingGuideASRWhisper.md'],
-            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h'],
+            'includes': ['source/plugins/nvigi.asr/nvigi_asr_whisper.h', 'source/shared/nvigi_perf.h'],
             'sources': ['plugins/nvigi.asr/nvigi_asr_whisper.h', 'plugins/nvigi.asr/ggml', 'shared'],
             'externals': [externals['vulkan_ext'], externals['nlohmann_json_ext'], whispercpp_ext, externals['nvtx_ext']],
             'premake': 'source/plugins/nvigi.asr/ggml/premake.lua',

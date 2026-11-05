@@ -17,10 +17,12 @@ This directory contains the main AI plugins for integrating In-Game Inferencing-
 
 > NOTE: Some plugins only support RTX 40x0 and above, and will not be available on RTX 30x0.
 
+> NOTE: The [Stable Diffusion 3D sample with FLUX](docs/Samples3DSD.md#vram-requirements) requires at least **10 GB of VRAM**; **12 GB or more is recommended**. The general 8 GB minimum does not cover this workflow.
+
 ### Windows
 
 - Win10 20H1 (version 2004 - 10.0.19041) or newer
-- Install graphics driver r555.85 or newer
+- Install graphics driver r555.85 or newer. The SDK's CUDA inference plugins require r620.0 or newer on ARM64 systems, including when running under x64 emulation.
 - Install VS Code or VS2019/VS2022 with [SDK 10.0.19041+](https://go.microsoft.com/fwlink/?linkid=2120843)
 
 ### NVIGI Components

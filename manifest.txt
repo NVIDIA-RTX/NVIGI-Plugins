@@ -101,8 +101,10 @@
 	nvigi-sdk-source\data\nvigi.test\nvigi.asr/micro-machines.wav
 	nvigi-sdk-source\data\nvigi.test\nvigi.asr/whisper-stream-test.wav
 	nvigi-sdk-source\data\nvigi.test\nvigi.codeagentlua/codeagent_prompt_lua.txt
+	nvigi-sdk-source\data\nvigi.test\nvigi.gpt/prompt_2k.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.rag/LegendOfDoria_Corpus.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.rag/LegendOfDoria_SampleQuestions.txt
+	nvigi-sdk-source\data\nvigi.test\nvigi.sd/testLion.jpg
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/aaron_turbo.json
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/arabic.json
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\spk_emb/chinese.json
@@ -135,6 +137,7 @@
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/get_voice_embeddings.py
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/requirements.txt
 	nvigi-sdk-source\data\nvigi.test\nvigi.tts\chatterbox\voice_cloning/setup_venv.ps1
+	nvigi-sdk-source\data\nvigi.test\nvigi.vlm/bird.jpg
 	nvigi-sdk-source\docs/3rd-party-licenses.md
 	nvigi-sdk-source\docs/BuildingAndDebugging.md
 	nvigi-sdk-source\docs/FirstSteps.md
@@ -170,6 +173,9 @@
 	nvigi-sdk-source\premake/premake.shared_config.lua
 	nvigi-sdk-source\premake/premake.shared_plugin.lua
 	nvigi-sdk-source\premake/premake.utils.lua
+	nvigi-sdk-source\scripts/download_models.md
+	nvigi-sdk-source\scripts/download_models.py
+	nvigi-sdk-source\scripts/download_models.requirements.txt
 	nvigi-sdk-source\source\plugins\nvigi.asr/nvigi_asr_whisper.h
 	nvigi-sdk-source\source\plugins\nvigi.asr\ggml/nvcf.h
 	nvigi-sdk-source\source\plugins\nvigi.asr\ggml/package.py
@@ -252,6 +258,7 @@
 	nvigi-sdk-source\source\samples\nvigi.3d\src/RenderTargets.h
 	nvigi-sdk-source\source\samples\nvigi.3d\src/UIData.h
 	nvigi-sdk-source\source\samples\nvigi.3d\src/UIRenderer.h
+	nvigi-sdk-source\source\samples\nvigi.3d\src/Vram.hpp
 	nvigi-sdk-source\source\samples\nvigi.3d\src/main.cpp
 	nvigi-sdk-source\source\samples\nvigi.3d\src\DeviceManagerOverride/DeviceManagerOverride_VK.cpp
 	nvigi-sdk-source\source\samples\nvigi.3d\src\nvigi/AudioToBytes.h
@@ -382,7 +389,10 @@
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\gpt/gpt.hpp
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\sd/sd.hpp
 	nvigi-sdk-source\source\samples\shared\cxx_wrappers\tts/tts.hpp
+	nvigi-sdk-source\source\shared/nvigi_cuda_driver.h
 	nvigi-sdk-source\source\shared/nvigi_perf.h
+	nvigi-sdk-source\source\shared/nvigi_vulkan_occupancy_priority.h
+	nvigi-sdk-source\source\shared/nvigi_vulkan_scheduling.h
 	nvigi-sdk-source\source\shared/perf_telemetry_host.h
 	nvigi-sdk-source\source\shared/sharedVersions.h
 	nvigi-sdk-source\tools/lf2crlf.ps1

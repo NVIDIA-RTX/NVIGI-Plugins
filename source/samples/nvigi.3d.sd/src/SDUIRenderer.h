@@ -89,11 +89,13 @@ protected:
         ImGui::Text("Renderer: %s", GetDeviceManager()->GetRendererString());
         size_t currentVram = 0;
         size_t budget = 0;
-        SDContext::Get().GetVRAMStats(currentVram, budget);
-        ImGui::Text(
-            "VRAM: %.2f/%.2f GB",
-            currentVram / (1024.0 * 1024.0 * 1024.0),
-            budget / (1024.0 * 1024.0 * 1024.0));
+        if (SDContext::Get().GetVRAMStats(currentVram, budget))
+            ImGui::Text(
+                "VRAM: %.2f/%.2f GB",
+                currentVram / (1024.0 * 1024.0 * 1024.0),
+                budget / (1024.0 * 1024.0 * 1024.0));
+        else
+            ImGui::TextUnformatted("VRAM: unavailable");
         ImGui::Text(
             "FPS: %.0f",
             1.0 / GetDeviceManager()->GetAverageFrameTimeSeconds());

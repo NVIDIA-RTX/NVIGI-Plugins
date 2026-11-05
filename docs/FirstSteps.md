@@ -20,6 +20,23 @@ Download all of the models supported out-of-the-box by this NVIGI SDK release pa
 > Note:
 > It is not necessary to download all models in order to use the NVIGI developer pack at integration or deployment time. The script mentioned above downloads all of the models at once only for ease of use while exploring this developer pack.
 
+#### New: Experimental Python-based downloader (alternative to `download_all_data.bat`)
+
+> **EXPERIMENTAL:**
+> This release also includes a new, alternative way to download the models: the `scripts/download_models.py` Python script. It is experimental in this release; `download_all_data.bat` remains the primary, supported method, so please use it if you run into any problems with the new script, and let us know about any issues you find.
+
+To use it instead of `download_all_data.bat`, first ensure that Python and all of the script's dependencies are installed.  As some of the script's dependencies are not readily available for later versions of Python, we recommend using version 3.13 or earlier.  Once Python is installed, you can install the script's dependencies by running the following command from the SDK root:
+```
+pip install -r scripts/download_models.requirements.txt
+```
+
+Once the pre-requisites are installed, you can run the following from the SDK root to download all of the models:
+```
+python scripts/download_models.py data/nvigi.models
+```
+
+For more options and details, see [`scripts/download_models.md`](../scripts/download_models.md).
+
 For more details on the models themselves, please see [Getting Models](NVIGIDeveloperPack.md#getting-models).
 
 ### 2. Running the 3D Sample

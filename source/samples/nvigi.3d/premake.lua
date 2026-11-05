@@ -7,6 +7,9 @@ group "samples"
 
 -- donut_dir = ROOT.."source/samples/nvigi.3d/opt-local-donut/_package/donut"
 donut_dir = externaldir.."donut"
+-- NV_ARM64_BEGIN
+donut_dir_arm64 = externaldir.."donut_arm64"
+-- NV_ARM64_END
 local corePath = _SCRIPT_DIR
 
 project "nvigi.3d"
@@ -32,6 +35,7 @@ project "nvigi.3d"
 
 	files {
 		"./src/**.h",
+		"./src/Vram.hpp",
 		"./src/**.cpp",
 		"./src/**.rc",
 		coresdkdir .. "source/utils/**.h",
@@ -78,17 +82,17 @@ project "nvigi.3d"
 		ROOT .. "source/samples/shared"
 	}
 
-	includedirs {
-		donut_dir.."/include",
-		donut_dir.."/nvrhi/include",
-		donut_dir.."/thirdparty/glfw/include",
-		donut_dir.."/thirdparty/imgui",
-		donut_dir.."/thirdparty/taskflow",
-		donut_dir.."/nvrhi/thirdparty/DirectX-Headers/include",
-		donut_dir.."/nvrhi/thirdparty/Vulkan-Headers/include"
-	}
-
 	filter { "platforms:x64" }
+		includedirs {
+			donut_dir.."/include",
+			donut_dir.."/nvrhi/include",
+			donut_dir.."/thirdparty/glfw/include",
+			donut_dir.."/thirdparty/imgui",
+			donut_dir.."/thirdparty/taskflow",
+			donut_dir.."/nvrhi/thirdparty/DirectX-Headers/include",
+			donut_dir.."/nvrhi/thirdparty/Vulkan-Headers/include"
+		}
+
 		libdirs {
 			donut_dir.."/%{cfg.buildcfg}",
 			donut_dir.."/nvrhi/%{cfg.buildcfg}",
@@ -102,14 +106,24 @@ project "nvigi.3d"
 
 	-- NV_ARM64_BEGIN
 	filter { "platforms:ARM64" }
+		includedirs {
+			donut_dir_arm64.."/include",
+			donut_dir_arm64.."/nvrhi/include",
+			donut_dir_arm64.."/thirdparty/glfw/include",
+			donut_dir_arm64.."/thirdparty/imgui",
+			donut_dir_arm64.."/thirdparty/taskflow",
+			donut_dir_arm64.."/nvrhi/thirdparty/DirectX-Headers/include",
+			donut_dir_arm64.."/nvrhi/thirdparty/Vulkan-Headers/include"
+		}
+
 		libdirs {
-			donut_dir.."/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/nvrhi/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/thirdparty/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/thirdparty/glfw/src/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/thirdparty/miniz/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}_%{cfg.platform}",
-			donut_dir.."/ShaderMake/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/nvrhi/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/glfw/src/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/miniz/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/thirdparty/jsoncpp/src/lib_json/%{cfg.buildcfg}_%{cfg.platform}",
+			donut_dir_arm64.."/ShaderMake/%{cfg.buildcfg}_%{cfg.platform}",
 		}
 	filter {}
 	-- NV_ARM64_END
@@ -141,10 +155,20 @@ project "nvigi.3d"
 		links { "dsound.lib", "winmm.lib" }
 	filter {}
 
-	postbuildcommands {
-	  '{COPYDIR} %{donut_dir}/shaders %{cfg.buildtarget.directory}/shaders',
-	  '{COPYDIR} %{ROOT}/data/nvigi.test/nvigi.tts/chatterbox/spk_emb %{cfg.buildtarget.directory}/spk_emb'
-	}
+	filter { "platforms:x64" }
+		postbuildcommands {
+		  '{COPYDIR} %{donut_dir}/shaders %{cfg.buildtarget.directory}/shaders',
+		  '{COPYDIR} %{ROOT}/data/nvigi.test/nvigi.tts/chatterbox/spk_emb %{cfg.buildtarget.directory}/spk_emb'
+		}
+	filter {}
+-- NV_ARM64_BEGIN
+	filter { "platforms:ARM64" }
+		postbuildcommands {
+		  '{COPYDIR} %{donut_dir_arm64}/shaders %{cfg.buildtarget.directory}/shaders',
+		  '{COPYDIR} %{ROOT}/data/nvigi.test/nvigi.tts/chatterbox/spk_emb %{cfg.buildtarget.directory}/spk_emb'
+		}
+	filter {}
+-- NV_ARM64_END
 
 group ""
 

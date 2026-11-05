@@ -36,6 +36,7 @@ using json = nlohmann::json;
 
 // Backend-specific includes
 #if GGML_USE_CUBLAS
+#include "source/shared/nvigi_cuda_driver.h"
 #include "source/core/nvigi.api/nvigi_cuda.h"
 #include "source/utils/nvigi.hwi/cuda/push_poppable_cuda_context.h"
 #include <cuda.h>
@@ -72,6 +73,7 @@ extern void ggml_d3d12_set_params(const ggml_d3d12_ctx& ctx);
 #elif defined(GGML_USE_VULKAN)
 #include "external/vulkanSDK/include/vulkan/vulkan.h"
 #include "source/core/nvigi.api/nvigi_vulkan.h"
+#include "source/shared/nvigi_vulkan_scheduling.h"
 extern void ggml_set_vk_params(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue cmd_queue_direct, VkQueue cmd_queue_compute, VkQueue cmd_queue_copy,
     nvigi::PFun_allocateMemoryCallback* allocateMemory, nvigi::PFun_freeMemoryCallback* freeMemory,
     void* userContextAlloc, void* userContextFree);
@@ -431,6 +433,9 @@ struct SDContext
 
 #if GGML_USE_CUBLAS
     nvigi::IHWICuda* icig{};
+#elif defined(GGML_USE_VULKAN)
+    nvigi::IHWIVulkan* ihwiVulkan{};
+    VkDevice schedulingDevice = VK_NULL_HANDLE;
 #elif defined(GGML_USE_D3D12)
     nvigi::IHWID3D12* iscg{};
 #endif
@@ -696,14 +701,6 @@ nvigi::Result sdCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::Infe
     ctxParams.flash_attn = creationParams.flashAttention;
     ctxParams.diffusion_flash_attn = creationParams.flashAttention;
 
-    // Z-Image Turbo produces corrupted output when VAE flash attention runs on AMD Vulkan/D3D12.
-    // The separate diffusion flag remains enabled below, preserving transformer performance.
-    std::string normalizedDiffusionModelPath = diffusionModelPath;
-    std::transform(normalizedDiffusionModelPath.begin(), normalizedDiffusionModelPath.end(), normalizedDiffusionModelPath.begin(),
-        [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    const bool isZImageTurbo = normalizedDiffusionModelPath.find("z_image_turbo") != std::string::npos;
-    bool isAMDAdapter = false;
-
 #if GGML_USE_CUBLAS
     ctxParams.rng_type = CUDA_RNG;
 #else
@@ -767,7 +764,6 @@ nvigi::Result sdCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::Infe
 
             VkPhysicalDeviceProperties properties{};
             vkGetPhysicalDeviceProperties(vkParams->physicalDevice, &properties);
-            isAMDAdapter = properties.vendorID == static_cast<uint32_t>(VendorId::eAMD);
         }
 #elif defined(GGML_USE_D3D12)
         auto& ctx = (*sd::getContext());
@@ -784,7 +780,6 @@ nvigi::Result sdCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::Infe
             delete instanceData;
             return res;
         }
-        isAMDAdapter = adapter->vendor == VendorId::eAMD;
         PFun_commandListAction* CLresetCallback = nullptr;
         if (adapter->vendor == VendorId::eNVDA)
         {
@@ -905,12 +900,12 @@ nvigi::Result sdCreateInstance(const nvigi::NVIGIParameter* _params, nvigi::Infe
     }
 
 #endif
-        if (isZImageTurbo && isAMDAdapter && creationParams.flashAttention)
+#if defined(GGML_USE_VULKAN)
+        if (vkParams)
         {
-            ctxParams.flash_attn = false;
-            NVIGI_LOG_INFO("Z-Image Turbo AMD workaround: disabled global Flash Attention; diffusion Flash Attention remains enabled");
+            vulkan::configureScheduling<sd::getContext>(vkParams, plugin::getContext()->framework);
         }
-
+#endif
         sd_set_log_callback(sdLogCallback, nullptr);
         sd_set_progress_callback(sdProgressCallback, &instanceData->progressCtx);
         sd_set_abort_callback(sdAbortCallback, &instanceData->progressCtx);
@@ -1977,6 +1972,7 @@ Result nvigiPluginGetInfo(framework::IFramework* framework, nvigi::plugin::Plugi
 
 #ifdef GGML_USE_CUBLAS
     info.minDriver = { NVIGI_CUDA_MIN_DRIVER_MAJOR, NVIGI_CUDA_MIN_DRIVER_MINOR, NVIGI_CUDA_MIN_DRIVER_BUILD };
+    plugin::applyArm64CudaDriverMinimum(info.minDriver, caps->flags);
     info.minGPUArch = { NVIGI_CUDA_MIN_GPU_ARCH };
     info.requiredVendor = VendorId::eNVDA;
 #elif defined(GGML_USE_D3D12)
@@ -2061,6 +2057,14 @@ Result nvigiPluginDeregister()
     {
         framework::releaseInterface(plugin::getContext()->framework, nvigi::core::framework::kId, ctx.isystem);
         ctx.isystem = nullptr;
+    }
+#elif defined(GGML_USE_VULKAN)
+    ggml_set_vk_dispatch_callback(nullptr);
+    ctx.schedulingDevice = VK_NULL_HANDLE;
+    if (ctx.ihwiVulkan && plugin::getContext() && plugin::getContext()->framework)
+    {
+        framework::releaseInterface(plugin::getContext()->framework, plugin::hwi::vulkan::kId, ctx.ihwiVulkan);
+        ctx.ihwiVulkan = nullptr;
     }
 #endif
 

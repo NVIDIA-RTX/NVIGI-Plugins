@@ -19,7 +19,7 @@ This directory contains the main AI plugins for integrating In-Game Inferencing-
 
 ## Prerequisites
 
-| NVIGI version 1.7.0 | Minimum | Recommended |
+| NVIGI version 1.8.0 | Minimum | Recommended |
 |:--------------------|:--------|:------------|
 |GPU|RTX 30x0/A600|RTX 4080/4090 or RTX 5080/5090|
 |VRAM|8GB|12GB|
@@ -28,6 +28,8 @@ This directory contains the main AI plugins for integrating In-Game Inferencing-
 |Development Tools|VS Code or VS2022 with [SDK 10.0.22621+](https://go.microsoft.com/fwlink/?linkid=2250105)||
 
 > NOTE: Some plugins only support RTX 40x0 and above, and will not be available on RTX 30x0.
+
+> NOTE: The [Stable Diffusion 3D sample with FLUX](Samples3DSD.md#vram-requirements) requires at least **10 GB of VRAM**; **12 GB or more is recommended**. The general 8 GB minimum does not cover this workflow.
 
 ### NVIGI Components
 
@@ -42,7 +44,7 @@ These packs can be found either as:
 - **PDK:** A pre-built download of the NVIGI Core PDK, downloadable from the [NVIGI Source Core Repo](https://github.com/NVIDIA-RTX/NVIGI-core) as a release artifact with each release.
 - **PDK or Runtime Pack:** A locally cloned and built copy of the `nvigi_core` git repository.  See the [NVIGI Source Root Repo](https://github.com/NVIDIA-RTX/NVIGI) for instructions on how to build and package the core. 
 
-> **IMPORTANT:** The NVIGI 1.7.0 RTX Spark Developer Preview:
+> **IMPORTANT:** The NVIGI 1.8.0 RTX Spark Developer Preview:
 >- Does NOT support building for the ARM64 target the **core libraries** or the **plugins themselves** from the full source posted to GitHub.
 >- DOES still support building the entire SDK (inc. core and plugins) x64 target from GitHub source
 >- DOES support building the samples provided with the binary releases from the source in the release packs for either platform.

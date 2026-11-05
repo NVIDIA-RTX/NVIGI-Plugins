@@ -204,8 +204,18 @@ void loggingCallback(nvigi::LogType type, const char* msg)
 
 void LogVRAM(const char* prefix = nullptr)
 {
+    auto* context = nvigi::D3D12ContextInfo::GetActiveInstance();
+    if (!context || !context->adapter)
+    {
+        loggingPrint(nvigi::LogType::eWarn, "VRAM information is unavailable: no D3D12 adapter");
+        return;
+    }
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-    nvigi::D3D12ContextInfo::GetActiveInstance()->adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+    if (FAILED(context->adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+    {
+        loggingPrint(nvigi::LogType::eWarn, "Failed to query D3D12 VRAM information");
+        return;
+    }
     char msg[1024];
     snprintf(msg, 1024, "\n%s: %0.2fMB\n", prefix ? prefix : "**** Current VRAM", info.CurrentUsage / 1000000.0f);
     loggingPrint(nvigi::LogType::eInfo, msg, true);
@@ -659,8 +669,12 @@ int main(int argc, char** argv)
     // Defaults
     size_t vramBudgetMB = (size_t)atoi(parser.get("vram").c_str());
 
-    if (!nvigi::D3D12ContextInfo::GetActiveInstance())
-        nvigi::D3D12ContextInfo::CreateD3D12Device();
+    if (!nvigi::D3D12ContextInfo::GetActiveInstance() &&
+        !nvigi::D3D12ContextInfo::CreateD3D12Device())
+    {
+        loggingPrint(nvigi::LogType::eError, "Could not initialize a supported D3D12 device");
+        return -1;
+    }
 
     //////////////////////////////////////////////////////////////////////////////
     //! Init NVIGI

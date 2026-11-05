@@ -19,29 +19,25 @@ def get_components(externals):
     # Packman rows for this plugin family (x64).
     llamacpp_ext = [
         {"dep":"llamacpp", "target":"win-x64", "path":"external/llama.cpp",
-         "name":"llamacpp", "version":"2ce8341_x64-windows", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"e70b713_x64-windows", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"llamacpp", "target":"win-arm64", "path":"external/llama.cpp-arm64",
-         "name":"llamacpp", "version":"eb89b25_arm64-windows","host_platform":"windows-x86_64"},
+        {"dep":"llamacpp-arm64", "target":"win-arm64", "path":"external/llama.cpp-arm64",
+         "name":"llamacpp", "version":"e70b713_arm64-windows","host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
 
     llamacpp_d3d12_ext = [
         {"dep":"llamacpp-d3d12", "target":"win-x64", "path":"external/llama.cpp-d3d12",
-         "name":"llamacpp", "version":"2ce8341_x64-windows_d3d12", "host_platform":"windows-x86_64"},
+         "name":"llamacpp", "version":"e70b713_x64-windows_d3d12", "host_platform":"windows-x86_64"},
 # NV_ARM64_BEGIN
-        {"dep":"llamacpp-d3d12", "target":"win-arm64", "path":"external/llama.cpp-d3d12-arm64",
-         "name":"llamacpp", "version":"eb89b25_arm64-windows_d3d12","host_platform":"windows-x86_64"},
+        {"dep":"llamacpp-d3d12-arm64", "target":"win-arm64", "path":"external/llama.cpp-d3d12-arm64",
+         "name":"llamacpp", "version":"e70b713_arm64-windows_d3d12","host_platform":"windows-x86_64"},
 # NV_ARM64_END
     ]
 
     nvapi_ext = [
-        {"dep":"nvapi", "target":"win-x64", "path":"external/nvapi",
-         "name":"nvapi", "version":"r575-public-windows-x86_64", "host_platform":"windows-x86_64"},
-    # NV_ARM64_BEGIN
-        {"dep":"nvapi_arm64", "target":"win-arm64", "path":"external/nvapi-arm64", 
-                               "name":"nvapi_internal_x64_aarch64", "version":"580.87","host_platform":"windows-x86_64"}
-    # NV_ARM64_END
+        {"dep":"nvapi", "target":"all", "path":"external/nvapi",
+                               "name":"nvapi", "version":"r615-dev","host_platform":"windows-x86_64"}
     ]
     
     components = {
